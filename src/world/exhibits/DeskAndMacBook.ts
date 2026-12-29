@@ -1,6 +1,27 @@
 import * as THREE from 'three';
 import type { ChapterId, VirtualDeckSnapshot, WorldMode } from '../../types.ts';
 
+export const LAPTOP_USBC_PORT = {
+  x: -6.244,
+  y: 0.25,
+  z: -6.363,
+  nx: 0.9713,
+  ny: 0,
+  nz: -0.2377,
+} as const;
+
+export const LAPTOP_USBC_WORLD_PORT = LAPTOP_USBC_PORT;
+
+export function getLaptopUsbCPortWorld(): {
+  position: THREE.Vector3;
+  normal: THREE.Vector3;
+} {
+  return {
+    position: new THREE.Vector3(LAPTOP_USBC_PORT.x, LAPTOP_USBC_PORT.y, LAPTOP_USBC_PORT.z),
+    normal: new THREE.Vector3(LAPTOP_USBC_PORT.nx, LAPTOP_USBC_PORT.ny, LAPTOP_USBC_PORT.nz),
+  };
+}
+
 export interface DeskAndMacBookRig {
   group: THREE.Group;
   deskMatAndLampGroup: THREE.Group;
@@ -38,20 +59,62 @@ function tagExhibit(root: THREE.Object3D, exhibitId: string): void {
 }
 
 function createRoundedRectShape(w: number, h: number, r: number): THREE.Shape {
+  return createAsymmetricRoundedRectShape(w, h, r, r, r, r);
+}
+
+function createAsymmetricRoundedRectShape(
+  w: number,
+  h: number,
+  rTL: number,
+  rTR: number,
+  rBR: number,
+  rBL: number
+): THREE.Shape {
   const s = new THREE.Shape();
   const hw = w / 2;
   const hh = h / 2;
-  const cr = Math.min(r, hw, hh);
-  s.moveTo(-hw + cr, -hh);
-  s.lineTo(hw - cr, -hh);
-  s.quadraticCurveTo(hw, -hh, hw, -hh + cr);
-  s.lineTo(hw, hh - cr);
-  s.quadraticCurveTo(hw, hh, hw - cr, hh);
-  s.lineTo(-hw + cr, hh);
-  s.quadraticCurveTo(-hw, hh, -hw, hh - cr);
-  s.lineTo(-hw, -hh + cr);
-  s.quadraticCurveTo(-hw, -hh, -hw + cr, -hh);
+  const tl = Math.min(rTL, hw, hh);
+  const tr = Math.min(rTR, hw, hh);
+  const br = Math.min(rBR, hw, hh);
+  const bl = Math.min(rBL, hw, hh);
+
+  s.moveTo(-hw + bl, -hh);
+  s.lineTo(hw - br, -hh);
+  if (br > 0) s.quadraticCurveTo(hw, -hh, hw, -hh + br);
+  s.lineTo(hw, hh - tr);
+  if (tr > 0) s.quadraticCurveTo(hw, hh, hw - tr, hh);
+  s.lineTo(-hw + tl, hh);
+  if (tl > 0) s.quadraticCurveTo(-hw, hh, -hw, hh - tl);
+  s.lineTo(-hw, -hh + bl);
+  if (bl > 0) s.quadraticCurveTo(-hw, -hh, -hw + bl, -hh);
   return s;
+}
+
+function createRoundedRectRingShape(
+  outerW: number,
+  outerH: number,
+  outerR: number,
+  border: number
+): THREE.Shape {
+  const outer = createRoundedRectShape(outerW, outerH, outerR);
+  const iw = outerW - border * 2;
+  const ih = outerH - border * 2;
+  const ir = Math.max(0.02, outerR - border);
+  const hw = iw / 2;
+  const hh = ih / 2;
+
+  const hole = new THREE.Path();
+  hole.moveTo(-hw + ir, -hh);
+  hole.quadraticCurveTo(-hw, -hh, -hw, -hh + ir);
+  hole.lineTo(-hw, hh - ir);
+  hole.quadraticCurveTo(-hw, hh, -hw + ir, hh);
+  hole.lineTo(hw - ir, hh);
+  hole.quadraticCurveTo(hw, hh, hw, hh - ir);
+  hole.lineTo(hw, -hh + ir);
+  hole.quadraticCurveTo(hw, -hh, hw - ir, -hh);
+  hole.lineTo(-hw + ir, -hh);
+  outer.holes.push(hole);
+  return outer;
 }
 
 function createContactShadowTexture(): THREE.CanvasTexture {
@@ -257,65 +320,518 @@ function createGridOverlayTexture(
   return tex;
 }
 
-function createKeyboardTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 440;
-  const ctx = canvas.getContext('2d')!;
+interface KeycapDef {
+  /** Normalized x in [0, 1] of keyboard area */
+  nx: number;
+  /** Normalized y in [0, 1] of keyboard area (0 = top row, 1 = bottom row) */
+  ny: number;
+  /** Normalized width in [0, 1] */
+  nw: number;
+  /** Normalized height in [0, 1] */
+  nh: number;
+  label?: string;
+  subLabel?: string;
+  align?: 'center' | 'left' | 'right';
+  isTouchId?: boolean;
+}
 
-  // Recessed anodized black keyboard well
-  ctx.fillStyle = '#090b10';
-  ctx.fillRect(0, 0, 1024, 440);
-
-  const rowLayouts: number[][] = [
-    [1.3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.1], // Function row
-    [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.5], // Number row
-    [1.5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // QWERTY
-    [1.75, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.75], // ASDF
-    [2.25, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.25], // ZXCV
-    [1, 1, 1, 1.25, 5.2, 1.25, 1, 0.9, 0.9, 0.9], // Bottom + spacebar + arrows
+function buildMacKeycapLayout(): KeycapDef[] {
+  const keys: KeycapDef[] = [];
+  const rows: { label: string; w: number; align?: 'center' | 'left' | 'right'; isTouchId?: boolean }[][] = [
+    // Row 0: Full-height MacBook Pro Function row + Touch ID
+    [
+      { label: 'esc', w: 1.5, align: 'left' },
+      { label: 'F1', w: 1 },
+      { label: 'F2', w: 1 },
+      { label: 'F3', w: 1 },
+      { label: 'F4', w: 1 },
+      { label: 'F5', w: 1 },
+      { label: 'F6', w: 1 },
+      { label: 'F7', w: 1 },
+      { label: 'F8', w: 1 },
+      { label: 'F9', w: 1 },
+      { label: 'F10', w: 1 },
+      { label: 'F11', w: 1 },
+      { label: 'F12', w: 1 },
+      { label: '', w: 1, isTouchId: true },
+    ],
+    // Row 1: Number row
+    [
+      { label: '`', w: 1 },
+      { label: '1', w: 1 },
+      { label: '2', w: 1 },
+      { label: '3', w: 1 },
+      { label: '4', w: 1 },
+      { label: '5', w: 1 },
+      { label: '6', w: 1 },
+      { label: '7', w: 1 },
+      { label: '8', w: 1 },
+      { label: '9', w: 1 },
+      { label: '0', w: 1 },
+      { label: '-', w: 1 },
+      { label: '=', w: 1 },
+      { label: 'delete', w: 1.5, align: 'right' },
+    ],
+    // Row 2: QWERTY
+    [
+      { label: 'tab', w: 1.5, align: 'left' },
+      { label: 'Q', w: 1 },
+      { label: 'W', w: 1 },
+      { label: 'E', w: 1 },
+      { label: 'R', w: 1 },
+      { label: 'T', w: 1 },
+      { label: 'Y', w: 1 },
+      { label: 'U', w: 1 },
+      { label: 'I', w: 1 },
+      { label: 'O', w: 1 },
+      { label: 'P', w: 1 },
+      { label: '[', w: 1 },
+      { label: ']', w: 1 },
+      { label: '\\', w: 1 },
+    ],
+    // Row 3: ASDF
+    [
+      { label: 'caps', w: 1.75, align: 'left' },
+      { label: 'A', w: 1 },
+      { label: 'S', w: 1 },
+      { label: 'D', w: 1 },
+      { label: 'F', w: 1 },
+      { label: 'G', w: 1 },
+      { label: 'H', w: 1 },
+      { label: 'J', w: 1 },
+      { label: 'K', w: 1 },
+      { label: 'L', w: 1 },
+      { label: ';', w: 1 },
+      { label: "'", w: 1 },
+      { label: 'return', w: 1.75, align: 'right' },
+    ],
+    // Row 4: ZXCV
+    [
+      { label: 'shift', w: 2.25, align: 'left' },
+      { label: 'Z', w: 1 },
+      { label: 'X', w: 1 },
+      { label: 'C', w: 1 },
+      { label: 'V', w: 1 },
+      { label: 'B', w: 1 },
+      { label: 'N', w: 1 },
+      { label: 'M', w: 1 },
+      { label: ',', w: 1 },
+      { label: '.', w: 1 },
+      { label: '/', w: 1 },
+      { label: 'shift', w: 2.25, align: 'right' },
+    ],
   ];
 
+  const totalRows = 6;
+  const rowH = 1 / totalRows;
+  const totalUnits = 14.5;
+
+  for (let r = 0; r < rows.length; r++) {
+    let cursor = 0;
+    for (const item of rows[r]) {
+      keys.push({
+        nx: cursor / totalUnits,
+        ny: r * rowH,
+        nw: item.w / totalUnits,
+        nh: rowH,
+        label: item.label,
+        align: item.align ?? 'center',
+        isTouchId: item.isTouchId,
+      });
+      cursor += item.w;
+    }
+  }
+
+  // Row 5: Bottom row with Command, Spacebar, and Inverted-T half-height arrows
+  const bottomPrefix: { label: string; w: number; align?: 'center' | 'left' | 'right' }[] = [
+    { label: 'fn', w: 1.0, align: 'left' },
+    { label: '⌃', w: 1.0 },
+    { label: '⌥', w: 1.0 },
+    { label: '⌘', w: 1.25 },
+    { label: '', w: 5.0 },
+    { label: '⌘', w: 1.25 },
+    { label: '⌥', w: 1.0 },
+  ];
+  let cursor = 0;
+  for (const item of bottomPrefix) {
+    keys.push({
+      nx: cursor / totalUnits,
+      ny: 5 * rowH,
+      nw: item.w / totalUnits,
+      nh: rowH,
+      label: item.label,
+      align: item.align ?? 'center',
+    });
+    cursor += item.w;
+  }
+  // Inverted-T arrows (3 units wide total: Left bottom-half, Up top-half, Down bottom-half, Right bottom-half)
+  const arrowStart = cursor / totalUnits;
+  const arrowW = 1 / totalUnits;
+  const halfH = rowH * 0.5;
+  keys.push({ nx: arrowStart, ny: 5 * rowH + halfH, nw: arrowW, nh: halfH, label: '◀' });
+  keys.push({ nx: arrowStart + arrowW, ny: 5 * rowH, nw: arrowW, nh: halfH, label: '▲' });
+  keys.push({ nx: arrowStart + arrowW, ny: 5 * rowH + halfH, nw: arrowW, nh: halfH, label: '▼' });
+  keys.push({ nx: arrowStart + arrowW * 2, ny: 5 * rowH + halfH, nw: arrowW, nh: halfH, label: '▶' });
+
+  return keys;
+}
+
+function buildDellKeycapLayout(): KeycapDef[] {
+  const keys: KeycapDef[] = [];
+  const rows: { label: string; w: number; align?: 'center' | 'left' | 'right' }[][] = [
+    // Row 0: Number row (Capacitive touch function bar sits above this!)
+    [
+      { label: '`', w: 1 },
+      { label: '1', w: 1 },
+      { label: '2', w: 1 },
+      { label: '3', w: 1 },
+      { label: '4', w: 1 },
+      { label: '5', w: 1 },
+      { label: '6', w: 1 },
+      { label: '7', w: 1 },
+      { label: '8', w: 1 },
+      { label: '9', w: 1 },
+      { label: '0', w: 1 },
+      { label: '-', w: 1 },
+      { label: '=', w: 1 },
+      { label: '⌫', w: 1.5, align: 'right' },
+    ],
+    // Row 1: QWERTY
+    [
+      { label: 'tab', w: 1.5, align: 'left' },
+      { label: 'Q', w: 1 },
+      { label: 'W', w: 1 },
+      { label: 'E', w: 1 },
+      { label: 'R', w: 1 },
+      { label: 'T', w: 1 },
+      { label: 'Y', w: 1 },
+      { label: 'U', w: 1 },
+      { label: 'I', w: 1 },
+      { label: 'O', w: 1 },
+      { label: 'P', w: 1 },
+      { label: '[', w: 1 },
+      { label: ']', w: 1 },
+      { label: '\\', w: 1 },
+    ],
+    // Row 2: ASDF
+    [
+      { label: 'caps', w: 1.75, align: 'left' },
+      { label: 'A', w: 1 },
+      { label: 'S', w: 1 },
+      { label: 'D', w: 1 },
+      { label: 'F', w: 1 },
+      { label: 'G', w: 1 },
+      { label: 'H', w: 1 },
+      { label: 'J', w: 1 },
+      { label: 'K', w: 1 },
+      { label: 'L', w: 1 },
+      { label: ';', w: 1 },
+      { label: "'", w: 1 },
+      { label: 'enter', w: 1.75, align: 'right' },
+    ],
+    // Row 3: ZXCV
+    [
+      { label: 'shift', w: 2.25, align: 'left' },
+      { label: 'Z', w: 1 },
+      { label: 'X', w: 1 },
+      { label: 'C', w: 1 },
+      { label: 'V', w: 1 },
+      { label: 'B', w: 1 },
+      { label: 'N', w: 1 },
+      { label: 'M', w: 1 },
+      { label: ',', w: 1 },
+      { label: '.', w: 1 },
+      { label: '/', w: 1 },
+      { label: 'shift', w: 2.25, align: 'right' },
+    ],
+  ];
+
+  const totalRows = 5;
+  const rowH = 1 / totalRows;
+  const totalUnits = 14.5;
+
+  for (let r = 0; r < rows.length; r++) {
+    let cursor = 0;
+    for (const item of rows[r]) {
+      keys.push({
+        nx: cursor / totalUnits,
+        ny: r * rowH,
+        nw: item.w / totalUnits,
+        nh: rowH,
+        label: item.label,
+        align: item.align ?? 'center',
+      });
+      cursor += item.w;
+    }
+  }
+
+  // Row 4: Dell XPS Zero-Lattice bottom row (full-height Left/Right arrows + stacked Up/Down)
+  const bottomPrefix: { label: string; w: number; align?: 'center' | 'left' | 'right' }[] = [
+    { label: 'ctrl', w: 1.1, align: 'left' },
+    { label: 'fn', w: 1.0 },
+    { label: '⊞', w: 1.0 },
+    { label: 'alt', w: 1.1 },
+    { label: '', w: 4.8 },
+    { label: 'alt', w: 1.1 },
+    { label: 'ctrl', w: 1.1 },
+    { label: '◀', w: 1.1 },
+  ];
+  let cursor = 0;
+  for (const item of bottomPrefix) {
+    keys.push({
+      nx: cursor / totalUnits,
+      ny: 4 * rowH,
+      nw: item.w / totalUnits,
+      nh: rowH,
+      label: item.label,
+      align: item.align ?? 'center',
+    });
+    cursor += item.w;
+  }
+  const arrowCenterStart = cursor / totalUnits;
+  const arrowW = 1.1 / totalUnits;
+  const halfH = rowH * 0.5;
+  keys.push({ nx: arrowCenterStart, ny: 4 * rowH, nw: arrowW, nh: halfH, label: '▲' });
+  keys.push({ nx: arrowCenterStart, ny: 4 * rowH + halfH, nw: arrowW, nh: halfH, label: '▼' });
+  keys.push({ nx: arrowCenterStart + arrowW, ny: 4 * rowH, nw: arrowW, nh: rowH, label: '▶' });
+
+  return keys;
+}
+
+function createKeycapLegendTexture(
+  keys: KeycapDef[],
+  maxAnisotropy: number,
+  legendColor: string,
+  fontWeight: string
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1536;
+  canvas.height = 600;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = legendColor;
+  ctx.textBaseline = 'middle';
+
+  for (const k of keys) {
+    if (!k.label) continue;
+    const x = k.nx * canvas.width;
+    const y = k.ny * canvas.height;
+    const w = k.nw * canvas.width;
+    const h = k.nh * canvas.height;
+
+    const isWord = k.label.length > 2;
+    const isArrow = '◀▲▼▶'.includes(k.label);
+    const fontSize = isArrow ? 18 : isWord ? 21 : 29;
+    ctx.font = `${fontWeight} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
+
+    let tx = x + w * 0.5;
+    if (k.align === 'left') {
+      ctx.textAlign = 'left';
+      tx = x + 16;
+    } else if (k.align === 'right') {
+      ctx.textAlign = 'right';
+      tx = x + w - 16;
+    } else {
+      ctx.textAlign = 'center';
+    }
+    ctx.fillText(k.label, tx, y + h * 0.52);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+function createAnodizedAluminumRoughnessMap(maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#5a5a5a';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle bead-blasted anodized aluminum micro-grain
+  for (let y = 0; y < 512; y += 2) {
+    for (let x = 0; x < 512; x += 2) {
+      const n = ((x * 73856093) ^ (y * 19349663)) & 255;
+      const v = 82 + (n % 26);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+function createSpeakerGrilleTexture(
+  dotHex: string,
+  bgHex: string,
+  cols: number,
+  rows: number,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(0, 0, 256, 1024);
+
   const padX = 24;
-  const padY = 20;
-  const availW = 1024 - padX * 2;
-  const rowH = (440 - padY * 2) / rowLayouts.length;
+  const padY = 24;
+  const stepX = (256 - padX * 2) / Math.max(1, cols - 1);
+  const stepY = (1024 - padY * 2) / Math.max(1, rows - 1);
+  const radius = Math.min(stepX, stepY) * 0.27;
 
-  for (let r = 0; r < rowLayouts.length; r++) {
-    const weights = rowLayouts[r];
-    const sum = weights.reduce((a, b) => a + b, 0);
-    let cursorX = padX;
-    for (let c = 0; c < weights.length; c++) {
-      const w = (weights[c] / sum) * availW;
-      const kx = cursorX + 4;
-      const ky = padY + r * rowH + 5;
-      const kw = w - 8;
-      const kh = rowH - 10;
-
-      // Keycap matte surface
-      ctx.fillStyle = '#151922';
+  for (let r = 0; r < rows; r++) {
+    const cy = padY + r * stepY;
+    const offset = r % 2 === 1 ? stepX * 0.5 : 0;
+    const colCount = r % 2 === 1 ? cols - 1 : cols;
+    for (let c = 0; c < colCount; c++) {
+      const cx = padX + c * stepX + offset;
+      // Subtle specular bevel highlight below hole
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
       ctx.beginPath();
-      ctx.roundRect(kx, ky, kw, kh, 6);
+      ctx.arc(cx, cy + 1.4, radius * 1.05, 0, Math.PI * 2);
       ctx.fill();
 
-      // Soft white keycap rim backlight
-      ctx.strokeStyle = 'rgba(219, 234, 254, 0.24)';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-
-      // Subtle center legend pip on alphanumeric keys
-      if (r >= 1 && r <= 4 && weights[c] <= 1.1) {
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.34)';
-        ctx.fillRect(kx + kw * 0.42, ky + kh * 0.42, kw * 0.16, 4);
-      }
-
-      cursorX += w;
+      // Laser-drilled micro perforation
+      ctx.fillStyle = dotHex;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+function createDellCapacitiveTouchBarTexture(maxAnisotropy: number): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const mapCanvas = document.createElement('canvas');
+  mapCanvas.width = 1536;
+  mapCanvas.height = 96;
+  const ctx = mapCanvas.getContext('2d')!;
+
+  const emCanvas = document.createElement('canvas');
+  emCanvas.width = 1536;
+  emCanvas.height = 96;
+  const ectx = emCanvas.getContext('2d')!;
+
+  // Flush dark-tinted frosted glass surface
+  ctx.fillStyle = '#181c24';
+  ctx.fillRect(0, 0, 1536, 96);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(2, 2, 1532, 92);
+
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, 1536, 96);
+
+  const items = [
+    'esc',
+    '🔇',
+    '🔉',
+    '🔊',
+    '▶⏸',
+    '⌨',
+    '☀-',
+    '☀+',
+    '❏',
+    'F9',
+    'F10',
+    'F11',
+    'F12',
+    'prt sc',
+    'del',
+  ];
+
+  const slotW = 1480 / items.length;
+  for (let i = 0; i < items.length; i++) {
+    const label = items[i];
+    const cx = 28 + (i + 0.5) * slotW;
+    const isWord = label.length > 2;
+    const font = `600 ${isWord ? 22 : 27}px "Segoe UI", system-ui, sans-serif`;
+
+    for (const c of [ctx, ectx]) {
+      c.font = font;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillStyle = c === ectx ? '#e8f4ff' : '#f8fafc';
+      c.fillText(label, cx, 50);
+    }
+  }
+
+  const map = new THREE.CanvasTexture(mapCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = maxAnisotropy;
+
+  const emissiveMap = new THREE.CanvasTexture(emCanvas);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.anisotropy = maxAnisotropy;
+
+  return { map, emissiveMap };
+}
+
+function createWordmarkDecalTexture(
+  text: string,
+  color: string,
+  width: number,
+  height: number,
+  fontSpec: string,
+  letterSpacing = 0,
+  tiltE = false
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, width, height);
+
+  ctx.fillStyle = color;
+  ctx.font = fontSpec;
+  ctx.textBaseline = 'middle';
+
+  if (tiltE && text === 'DELL') {
+    const chars = ['D', 'E', 'L', 'L'];
+    const spacing = 84;
+    const startX = width / 2 - (spacing * 1.5);
+    ctx.textAlign = 'center';
+    chars.forEach((ch, idx) => {
+      const cx = startX + idx * spacing;
+      ctx.save();
+      ctx.translate(cx, height / 2);
+      if (ch === 'E') ctx.rotate(-0.46);
+      ctx.fillText(ch, 0, 0);
+      ctx.restore();
+    });
+  } else if (letterSpacing > 0) {
+    ctx.textAlign = 'center';
+    const chars = text.split('');
+    const totalW = (chars.length - 1) * letterSpacing;
+    const startX = width / 2 - totalW / 2;
+    chars.forEach((ch, idx) => {
+      ctx.fillText(ch, startX + idx * letterSpacing, height / 2);
+    });
+  } else {
+    ctx.textAlign = 'center';
+    ctx.fillText(text, width / 2, height / 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -683,46 +1199,32 @@ export function createDeskAndMacBook(
   group.add(campusInlaysGroup);
 
   // =========================================================================
-  // 3. SCULPTED SWITCHABLE LAPTOP (`macbook-host` at (-11, 0, -3.5))
+  // 3. PHOTOREALISTIC SWITCHABLE LAPTOPS (`macbook-host` at (-11, 0, -3.5))
+  //    - macGroup: Authentic Apple MacBook Pro 16" (macOS)
+  //    - dellGroup: Latest-Gen Dell XPS 14/16 (Windows / Linux)
   // =========================================================================
-  const macGroup = new THREE.Group();
-  macGroup.position.set(-11, 0, -3.5);
-  macGroup.rotation.y = 0.244; // ~14 deg inward toward viewer
+  const LAPTOP_W = 10.6;
+  const LAPTOP_D = 7.4;
+  const LAPTOP_BASE_TOP_Y = 0.49; // Base bottom at 0.07, top at 0.49 (H = 0.42), port center y = 0.25
+  const LAPTOP_LID_OPEN_ANGLE = -0.31416; // 108° ergonomic viewing angle (90° + 18°)
 
-  // Soft contact shadow directly on the desk mat
-  const macShadow = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(13.4, 9.6)),
+  const laptopAnchorGroup = new THREE.Group();
+  laptopAnchorGroup.name = 'LaptopAnchorGroup';
+  laptopAnchorGroup.position.set(-11, 0, -3.5);
+  laptopAnchorGroup.rotation.y = 0.24; // Exact anchor matching LAPTOP_USBC_PORT
+
+  // Shared soft contact shadow directly on the charcoal desk mat
+  const laptopShadow = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(13.2, 9.6)),
     contactShadowMat
   );
-  macShadow.rotation.x = -Math.PI / 2;
-  macShadow.position.set(0, 0.068, 0.15);
-  macGroup.add(macShadow);
+  laptopShadow.rotation.x = -Math.PI / 2;
+  laptopShadow.position.set(0, 0.064, 0.12);
+  laptopAnchorGroup.add(laptopShadow);
 
-  // 4 dark low-profile rubber feet
-  const rubberMat = track(
-    new THREE.MeshStandardMaterial({
-      color: 0x0b0e14,
-      roughness: 0.92,
-      metalness: 0.05,
-    })
-  );
-  const footGeo = track(new THREE.CylinderGeometry(0.28, 0.3, 0.08, 16));
-  for (const fx of [-4.4, 4.4]) {
-    for (const fz of [-2.8, 2.8]) {
-      const foot = new THREE.Mesh(footGeo, rubberMat);
-      foot.position.set(fx, 0.1, fz);
-      macGroup.add(foot);
-    }
-  }
+  // Shared high-craft materials (darkMetalMat & bezelMat are also reused by phone & audio booths)
+  const aluRoughnessMap = track(createAnodizedAluminumRoughnessMap(maxAnisotropy));
 
-  // Dynamic unibody chassis material (morphs smoothly for macOS / Windows / Linux)
-  const chassisMat = track(
-    new THREE.MeshStandardMaterial({
-      color: 0xd2d8e0,
-      roughness: 0.24,
-      metalness: 0.88,
-    })
-  );
   const darkMetalMat = track(
     new THREE.MeshStandardMaterial({
       color: 0x151922,
@@ -730,217 +1232,919 @@ export function createDeskAndMacBook(
       metalness: 0.68,
     })
   );
-
-  // Sculpted chamfered CNC laptop base (rounded rectangle extrusion)
-  const baseShape = createRoundedRectShape(10.8, 7.3, 0.42);
-  const baseGeo = track(
-    new THREE.ExtrudeGeometry(baseShape, {
-      depth: 0.24,
-      bevelEnabled: true,
-      bevelThickness: 0.05,
-      bevelSize: 0.05,
-      bevelSegments: 3,
-      curveSegments: 12,
-    })
-  );
-  baseGeo.rotateX(Math.PI / 2);
-  const baseBody = new THREE.Mesh(baseGeo, chassisMat);
-  baseBody.position.set(0, 0.42, 0);
-  baseBody.castShadow = true;
-  baseBody.receiveShadow = true;
-  macGroup.add(baseBody);
-
-  // Front thumb-opening cutout
-  const thumbNotch = new THREE.Mesh(
-    track(new THREE.BoxGeometry(1.7, 0.12, 0.14)),
-    darkMetalMat
-  );
-  thumbNotch.position.set(0, 0.38, 3.66);
-  macGroup.add(thumbNotch);
-
-  // Machined USB-C port bezel on right side facing the VMX Deck cable
-  const usbPortSocket = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.1, 0.12, 0.42)),
-    darkMetalMat
-  );
-  usbPortSocket.position.set(5.44, 0.3, 1.55);
-  macGroup.add(usbPortSocket);
-
-  // Tiny subtle status LED near front-right edge
-  const statusLedMat = track(
+  const deepCavityMat = track(
     new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 1.5,
-      roughness: 0.2,
+      color: 0x050609,
+      roughness: 0.85,
+      metalness: 0.15,
     })
   );
-  const statusLed = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.28, 0.035, 0.04)),
-    statusLedMat
-  );
-  statusLed.position.set(4.5, 0.34, 3.69);
-  macGroup.add(statusLed);
-
-  // Recessed dark keyboard well + high-DPI backlit keycap grid
-  const kbWell = new THREE.Mesh(
-    track(new THREE.BoxGeometry(8.65, 0.04, 3.35)),
-    darkMetalMat
-  );
-  kbWell.position.set(0, 0.46, -0.82);
-  macGroup.add(kbWell);
-
-  const kbTex = track(createKeyboardTexture(maxAnisotropy));
-  const kbMat = track(
+  const portRimMat = track(
     new THREE.MeshStandardMaterial({
-      map: kbTex,
-      emissiveMap: kbTex,
-      emissive: new THREE.Color(0xcbd5e1),
-      emissiveIntensity: 0.16,
-      roughness: 0.52,
-      metalness: 0.18,
+      color: 0x8c95a3,
+      roughness: 0.26,
+      metalness: 0.92,
     })
   );
-  const kbMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(8.45, 3.18)), kbMat);
-  kbMesh.rotation.x = -Math.PI / 2;
-  kbMesh.position.set(0, 0.486, -0.82);
-  macGroup.add(kbMesh);
-
-  // Laser-perforated speaker grilles flanking keyboard
-  const grilleGeo = track(new THREE.PlaneGeometry(0.72, 3.18));
-  const grilleLeft = new THREE.Mesh(grilleGeo, darkMetalMat);
-  grilleLeft.rotation.x = -Math.PI / 2;
-  grilleLeft.position.set(-4.82, 0.482, -0.82);
-  const grilleRight = new THREE.Mesh(grilleGeo, darkMetalMat);
-  grilleRight.rotation.x = -Math.PI / 2;
-  grilleRight.position.set(4.82, 0.482, -0.82);
-  macGroup.add(grilleLeft, grilleRight);
-
-  // Wide glass Force Touch trackpad
-  const trackpadMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: 0xaab4c2,
-      roughness: 0.14,
-      metalness: 0.55,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.12,
+  const portTongueMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b4252,
+      roughness: 0.35,
+      metalness: 0.72,
     })
   );
-  const trackpad = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(3.9, 2.3)),
-    trackpadMat
-  );
-  trackpad.rotation.x = -Math.PI / 2;
-  trackpad.position.set(0, 0.482, 2.15);
-  macGroup.add(trackpad);
-
-  // Realistic anodized clutch hinge barrel
-  const hingeBarrel = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(0.14, 0.14, 7.2, 16)),
-    darkMetalMat
-  );
-  hingeBarrel.rotation.z = Math.PI / 2;
-  hingeBarrel.position.set(0, 0.48, -3.52);
-  macGroup.add(hingeBarrel);
-
-  // Hinged Sculpted Display Lid holding Live CanvasTexture(macCanvas)
-  const lidPivot = new THREE.Group();
-  lidPivot.position.set(0, 0.48, -3.54);
-  lidPivot.rotation.x = -0.21;
-
-  const lidShape = createRoundedRectShape(10.8, 6.95, 0.36);
-  const lidGeo = track(
-    new THREE.ExtrudeGeometry(lidShape, {
-      depth: 0.11,
-      bevelEnabled: true,
-      bevelThickness: 0.035,
-      bevelSize: 0.035,
-      bevelSegments: 2,
-      curveSegments: 10,
+  const goldPinMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xd9a84e,
+      roughness: 0.22,
+      metalness: 0.96,
     })
   );
-  const lidShell = new THREE.Mesh(lidGeo, chassisMat);
-  lidShell.position.set(0, 3.48, -0.15);
-  lidShell.castShadow = true;
-  lidPivot.add(lidShell);
-
-  // Glossy black display bezel
+  const rubberMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x0b0e14,
+      roughness: 0.92,
+      metalness: 0.04,
+    })
+  );
   const bezelMat = track(
     new THREE.MeshPhysicalMaterial({
-      color: 0x07090e,
-      roughness: 0.08,
-      metalness: 0.12,
+      color: 0x06080d,
+      roughness: 0.06,
+      metalness: 0.1,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
+      clearcoatRoughness: 0.05,
     })
   );
-  const bezelMesh = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(10.52, 6.68)),
-    bezelMat
-  );
-  bezelMesh.position.set(0, 3.48, 0.002);
-  lidPivot.add(bezelMesh);
 
-  // Live crisp MacBook CanvasTexture(macCanvas)
+  // Shared live CanvasTexture(macCanvas) (1280x800, 16:10) driving both laptops
   const macTexture = track(new THREE.CanvasTexture(macCanvas));
   macTexture.colorSpace = THREE.SRGBColorSpace;
   macTexture.minFilter = THREE.LinearFilter;
   macTexture.magFilter = THREE.LinearFilter;
   macTexture.anisotropy = maxAnisotropy;
 
-  const macScreenMat = track(
+  const liveScreenMat = track(
     new THREE.MeshBasicMaterial({
       map: macTexture,
     })
   );
-  const macScreen = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(10.22, 6.32)),
-    macScreenMat
-  );
-  macScreen.position.set(0, 3.5, 0.015);
-  lidPivot.add(macScreen);
 
-  // Authentic macOS top camera notch (hides cleanly in Windows/Linux mode!)
-  const cameraNotch = new THREE.Mesh(
-    track(new THREE.BoxGeometry(1.48, 0.24, 0.03)),
-    bezelMat
+  // Reusable precision side I/O port geometries
+  const usbCRimGeo = track(
+    new THREE.ExtrudeGeometry(createRoundedRectShape(0.35, 0.13, 0.065), {
+      depth: 0.03,
+      bevelEnabled: false,
+      curveSegments: 10,
+    })
   );
-  cameraNotch.position.set(0, 6.55, 0.022);
-  lidPivot.add(cameraNotch);
+  usbCRimGeo.rotateY(Math.PI / 2);
 
-  // Subtle camera lens dot
-  const camLens = new THREE.Mesh(
-    track(new THREE.CircleGeometry(0.045, 12)),
+  const usbCCavityGeo = track(
+    new THREE.ExtrudeGeometry(createRoundedRectShape(0.29, 0.088, 0.044), {
+      depth: 0.012,
+      bevelEnabled: false,
+      curveSegments: 10,
+    })
+  );
+  usbCCavityGeo.rotateY(Math.PI / 2);
+
+  const usbCTongueGeo = track(new THREE.BoxGeometry(0.014, 0.022, 0.21));
+
+  const addUsbCPort = (parent: THREE.Group, side: 1 | -1, y: number, z: number): void => {
+    const rim = new THREE.Mesh(usbCRimGeo, portRimMat);
+    rim.position.set(side === 1 ? LAPTOP_W / 2 - 0.018 : -LAPTOP_W / 2 - 0.012, y, z);
+    parent.add(rim);
+
+    const cavity = new THREE.Mesh(usbCCavityGeo, deepCavityMat);
+    cavity.position.set(side === 1 ? LAPTOP_W / 2 + 0.005 : -LAPTOP_W / 2 - 0.017, y, z);
+    parent.add(cavity);
+
+    const tongue = new THREE.Mesh(usbCTongueGeo, portTongueMat);
+    tongue.position.set(side === 1 ? LAPTOP_W / 2 + 0.013 : -LAPTOP_W / 2 - 0.013, y, z);
+    parent.add(tongue);
+  };
+
+  const jackRimGeo = track(new THREE.CylinderGeometry(0.086, 0.086, 0.028, 20));
+  const jackBoreGeo = track(new THREE.CylinderGeometry(0.06, 0.06, 0.014, 18));
+
+  const addHeadphoneJack = (parent: THREE.Group, side: 1 | -1, y: number, z: number): void => {
+    const rim = new THREE.Mesh(jackRimGeo, portRimMat);
+    rim.rotation.z = Math.PI / 2;
+    rim.position.set(side * (LAPTOP_W / 2 - 0.002), y, z);
+    parent.add(rim);
+
+    const bore = new THREE.Mesh(jackBoreGeo, deepCavityMat);
+    bore.rotation.z = Math.PI / 2;
+    bore.position.set(side * (LAPTOP_W / 2 + 0.009), y, z);
+    parent.add(bore);
+  };
+
+  const addSdSlot = (
+    parent: THREE.Group,
+    side: 1 | -1,
+    y: number,
+    z: number,
+    width: number,
+    height: number
+  ): void => {
+    const rimGeo = track(
+      new THREE.ExtrudeGeometry(createRoundedRectShape(width + 0.06, height + 0.036, 0.024), {
+        depth: 0.026,
+        bevelEnabled: false,
+        curveSegments: 6,
+      })
+    );
+    rimGeo.rotateY(Math.PI / 2);
+    const rim = new THREE.Mesh(rimGeo, portRimMat);
+    rim.position.set(side === 1 ? LAPTOP_W / 2 - 0.015 : -LAPTOP_W / 2 - 0.011, y, z);
+    parent.add(rim);
+
+    const slot = new THREE.Mesh(
+      track(new THREE.BoxGeometry(0.014, height, width)),
+      deepCavityMat
+    );
+    slot.position.set(side * (LAPTOP_W / 2 + 0.008), y, z);
+    parent.add(slot);
+  };
+
+  // Trapezoidal HDMI 2.1 port helper (MacBook Pro right side)
+  const createHdmiShape = (wTop: number, wBot: number, h: number): THREE.Shape => {
+    const s = new THREE.Shape();
+    const ht = wTop / 2;
+    const hb = wBot / 2;
+    const hh = h / 2;
+    s.moveTo(-ht, hh);
+    s.lineTo(ht, hh);
+    s.lineTo(ht, -hh * 0.15);
+    s.lineTo(hb, -hh);
+    s.lineTo(-hb, -hh);
+    s.lineTo(-ht, -hh * 0.15);
+    s.closePath();
+    return s;
+  };
+  const hdmiRimGeo = track(
+    new THREE.ExtrudeGeometry(createHdmiShape(0.52, 0.4, 0.165), {
+      depth: 0.028,
+      bevelEnabled: false,
+    })
+  );
+  hdmiRimGeo.rotateY(Math.PI / 2);
+  const hdmiCavGeo = track(
+    new THREE.ExtrudeGeometry(createHdmiShape(0.45, 0.34, 0.12), {
+      depth: 0.012,
+      bevelEnabled: false,
+    })
+  );
+  hdmiCavGeo.rotateY(Math.PI / 2);
+
+  // MagSafe 3 port geometry (MacBook Pro left side)
+  const magSafeRimGeo = track(
+    new THREE.ExtrudeGeometry(createRoundedRectShape(0.68, 0.145, 0.042), {
+      depth: 0.028,
+      bevelEnabled: false,
+      curveSegments: 8,
+    })
+  );
+  magSafeRimGeo.rotateY(Math.PI / 2);
+  const magSafeCavGeo = track(
+    new THREE.ExtrudeGeometry(createRoundedRectShape(0.6, 0.095, 0.026), {
+      depth: 0.012,
+      bevelEnabled: false,
+      curveSegments: 8,
+    })
+  );
+  magSafeCavGeo.rotateY(Math.PI / 2);
+
+  // Shared 1x1x1 unit keycap geometry for InstancedMesh keyboards
+  const unitKeycapGeo = track(new THREE.BoxGeometry(1, 1, 1));
+  const instDummy = new THREE.Object3D();
+
+  // =========================================================================
+  // 3A. AUTHENTIC APPLE MACBOOK PRO 16" (`macGroup`, macOS)
+  // =========================================================================
+  const macGroup = new THREE.Group();
+  macGroup.name = 'AppleMacBookPro16';
+
+  const macAluMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xd3d8e0, // Space Silver brushed anodized aluminum
+      roughnessMap: aluRoughnessMap,
+      roughness: 0.24,
+      metalness: 0.88,
+    })
+  );
+  const macAnodizedWellMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x0e1015,
+      roughness: 0.62,
+      metalness: 0.24,
+    })
+  );
+  const macKeycapMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x151820,
+      roughness: 0.56,
+      metalness: 0.12,
+    })
+  );
+  const macBacklightMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff8eb,
+      emissive: 0xffefd2,
+      emissiveIntensity: 0.42,
+      roughness: 0.4,
+    })
+  );
+  const macTrackpadMat = track(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xc0c7d1,
+      roughness: 0.14,
+      metalness: 0.46,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.1,
+    })
+  );
+
+  // 4 signature low-profile dark rubber feet with chamfered metallic rings (y = 0.06..0.095)
+  const macFootRingGeo = track(new THREE.CylinderGeometry(0.36, 0.38, 0.03, 24));
+  const macFootPadGeo = track(new THREE.CylinderGeometry(0.3, 0.32, 0.036, 20));
+  for (const fx of [-4.2, 4.2]) {
+    for (const fz of [-2.75, 2.75]) {
+      const ring = new THREE.Mesh(macFootRingGeo, darkMetalMat);
+      ring.position.set(fx, 0.082, fz);
+      macGroup.add(ring);
+
+      const pad = new THREE.Mesh(macFootPadGeo, rubberMat);
+      pad.position.set(fx, 0.074, fz);
+      macGroup.add(pad);
+    }
+  }
+
+  // CNC Rounded Unibody Base (exact outer W = 10.6, D = 7.4, H = 0.42, top at y = 0.49)
+  const macBaseShape = createRoundedRectShape(LAPTOP_W - 0.1, LAPTOP_D - 0.1, 0.46);
+  const macBaseGeo = track(
+    new THREE.ExtrudeGeometry(macBaseShape, {
+      depth: 0.34,
+      bevelEnabled: true,
+      bevelThickness: 0.04,
+      bevelSize: 0.05,
+      bevelSegments: 3,
+      curveSegments: 14,
+    })
+  );
+  macBaseGeo.rotateX(Math.PI / 2);
+  const macBaseBody = new THREE.Mesh(macBaseGeo, macAluMat);
+  macBaseBody.position.set(0, 0.45, 0);
+  macBaseBody.castShadow = true;
+  macBaseBody.receiveShadow = true;
+  macGroup.add(macBaseBody);
+
+  // Front Thumb-Scoop (authentic curved indentation centered on front edge z = +3.70)
+  const scoopShape = createRoundedRectShape(1.88, 0.125, 0.06);
+  const scoopGeo = track(
+    new THREE.ExtrudeGeometry(scoopShape, {
+      depth: 0.14,
+      bevelEnabled: false,
+      curveSegments: 10,
+    })
+  );
+  const macThumbScoop = new THREE.Mesh(scoopGeo, darkMetalMat);
+  macThumbScoop.position.set(0, 0.435, LAPTOP_D / 2 - 0.115);
+  macGroup.add(macThumbScoop);
+
+  const macScoopInnerLip = new THREE.Mesh(
+    track(new THREE.BoxGeometry(1.74, 0.032, 0.055)),
+    deepCavityMat
+  );
+  macScoopInnerLip.position.set(0, 0.432, LAPTOP_D / 2 - 0.012);
+  macGroup.add(macScoopInnerLip);
+
+  // Authentic MacBook Pro Side I/O Ports (y = 0.25)
+  // Right Side (x = +5.30): HDMI (z = -2.45), Thunderbolt 4 USB-C (z = -1.65), SDXC slot (z = -0.75)
+  const macHdmiRim = new THREE.Mesh(hdmiRimGeo, portRimMat);
+  macHdmiRim.position.set(LAPTOP_W / 2 - 0.016, 0.25, -2.45);
+  macGroup.add(macHdmiRim);
+  const macHdmiCav = new THREE.Mesh(hdmiCavGeo, deepCavityMat);
+  macHdmiCav.position.set(LAPTOP_W / 2 + 0.005, 0.25, -2.45);
+  macGroup.add(macHdmiCav);
+  const macHdmiTongue = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.014, 0.026, 0.34)),
+    portTongueMat
+  );
+  macHdmiTongue.position.set(LAPTOP_W / 2 + 0.013, 0.256, -2.45);
+  macGroup.add(macHdmiTongue);
+
+  addUsbCPort(macGroup, 1, 0.25, -1.65); // EXACT USB-C cable anchor!
+  addSdSlot(macGroup, 1, 0.25, -0.75, 0.78, 0.072);
+
+  // Left Side (x = -5.30): MagSafe 3 (z = -2.55), 2x Thunderbolt 4 (z = -1.80, -1.15), 3.5mm jack (z = -0.45)
+  const magSafeRim = new THREE.Mesh(magSafeRimGeo, portRimMat);
+  magSafeRim.position.set(-LAPTOP_W / 2 - 0.012, 0.25, -2.55);
+  macGroup.add(magSafeRim);
+  const magSafeCav = new THREE.Mesh(magSafeCavGeo, deepCavityMat);
+  magSafeCav.position.set(-LAPTOP_W / 2 - 0.017, 0.25, -2.55);
+  macGroup.add(magSafeCav);
+  const magPinGeo = track(new THREE.BoxGeometry(0.012, 0.036, 0.032));
+  for (let p = -2; p <= 2; p++) {
+    const pin = new THREE.Mesh(magPinGeo, goldPinMat);
+    pin.position.set(-LAPTOP_W / 2 - 0.014, 0.25, -2.55 + p * 0.095);
+    macGroup.add(pin);
+  }
+
+  addUsbCPort(macGroup, -1, 0.25, -1.8);
+  addUsbCPort(macGroup, -1, 0.25, -1.15);
+  addHeadphoneJack(macGroup, -1, 0.25, -0.45);
+
+  // Recessed Matte-Black Anodized Keyboard Well
+  const macKbW = 8.26;
+  const macKbD = 3.16;
+  const macKbZ = -0.78;
+
+  const macKbWellGeo = track(
+    new THREE.ShapeGeometry(createRoundedRectShape(macKbW + 0.2, macKbD + 0.16, 0.12))
+  );
+  macKbWellGeo.rotateX(-Math.PI / 2);
+  const macKbWell = new THREE.Mesh(macKbWellGeo, macAnodizedWellMat);
+  macKbWell.position.set(0, LAPTOP_BASE_TOP_Y + 0.0015, macKbZ);
+  macGroup.add(macKbWell);
+
+  // Subtle warm-white under-key backlight diffuser bed
+  const macBacklightBed = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(macKbW - 0.02, macKbD - 0.02)),
+    macBacklightMat
+  );
+  macBacklightBed.rotation.x = -Math.PI / 2;
+  macBacklightBed.position.set(0, LAPTOP_BASE_TOP_Y + 0.004, macKbZ);
+  macGroup.add(macBacklightBed);
+
+  // 3D Sculpted Individual MacBook Keycaps (InstancedMesh)
+  const macKeys = buildMacKeycapLayout();
+  const macKeyMesh = track(new THREE.InstancedMesh(unitKeycapGeo, macKeycapMat, macKeys.length));
+  const macKeyHeight = 0.036;
+  const macKeyCenterY = LAPTOP_BASE_TOP_Y + 0.004 + macKeyHeight * 0.5;
+  let touchIdCenterX = 0;
+  let touchIdCenterZ = 0;
+
+  macKeys.forEach((k, idx) => {
+    const cx = (k.nx + k.nw * 0.5 - 0.5) * macKbW;
+    const cz = macKbZ + (k.ny + k.nh * 0.5 - 0.5) * macKbD;
+    const kw = Math.max(0.05, k.nw * macKbW - 0.068);
+    const kd = Math.max(0.05, k.nh * macKbD - 0.065);
+    instDummy.position.set(cx, macKeyCenterY, cz);
+    instDummy.rotation.set(0, 0, 0);
+    instDummy.scale.set(kw, macKeyHeight, kd);
+    instDummy.updateMatrix();
+    macKeyMesh.setMatrixAt(idx, instDummy.matrix);
+    if (k.isTouchId) {
+      touchIdCenterX = cx;
+      touchIdCenterZ = cz;
+    }
+  });
+  macKeyMesh.instanceMatrix.needsUpdate = true;
+  macKeyMesh.receiveShadow = true;
+  macGroup.add(macKeyMesh);
+
+  // Touch ID circular anodized sensor ring on top-right keycap
+  const touchIdRing = new THREE.Mesh(
+    track(new THREE.RingGeometry(0.105, 0.148, 24)),
     track(
       new THREE.MeshStandardMaterial({
-        color: 0x1e293b,
-        emissive: 0x22c55e,
-        emissiveIntensity: 0.35,
-        roughness: 0.1,
+        color: 0x6b7280,
+        roughness: 0.25,
+        metalness: 0.9,
       })
     )
   );
-  camLens.position.set(0, 6.55, 0.04);
-  lidPivot.add(camLens);
+  touchIdRing.rotation.x = -Math.PI / 2;
+  touchIdRing.position.set(touchIdCenterX, LAPTOP_BASE_TOP_Y + 0.043, touchIdCenterZ);
+  macGroup.add(touchIdRing);
 
-  // Subtle mirrored back emblem
-  const lidBackEmblem = new THREE.Mesh(
-    track(new THREE.CircleGeometry(0.55, 24)),
+  // Crisp backlit white MacBook keycap legend overlay aligned 1:1 over InstancedMesh keys
+  const macLegendTex = track(
+    createKeycapLegendTexture(macKeys, maxAnisotropy, 'rgba(241, 245, 249, 0.88)', '500')
+  );
+  const macLegendPlane = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(macKbW, macKbD)),
+    track(
+      new THREE.MeshBasicMaterial({
+        map: macLegendTex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      })
+    )
+  );
+  macLegendPlane.rotation.x = -Math.PI / 2;
+  macLegendPlane.position.set(0, LAPTOP_BASE_TOP_Y + 0.042, macKbZ);
+  macGroup.add(macLegendPlane);
+
+  // Precision CNC micro-perforated aluminum speaker grilles flanking the keyboard
+  const macSpeakerTex = track(
+    createSpeakerGrilleTexture('#101319', '#c4cbd4', 14, 58, maxAnisotropy)
+  );
+  const macSpeakerMat = track(
+    new THREE.MeshStandardMaterial({
+      map: macSpeakerTex,
+      roughness: 0.34,
+      metalness: 0.72,
+    })
+  );
+  const macGrilleGeo = track(new THREE.PlaneGeometry(0.76, macKbD + 0.12));
+  const macGrilleL = new THREE.Mesh(macGrilleGeo, macSpeakerMat);
+  macGrilleL.rotation.x = -Math.PI / 2;
+  macGrilleL.position.set(-4.68, LAPTOP_BASE_TOP_Y + 0.002, macKbZ);
+  const macGrilleR = new THREE.Mesh(macGrilleGeo, macSpeakerMat);
+  macGrilleR.rotation.x = -Math.PI / 2;
+  macGrilleR.position.set(4.68, LAPTOP_BASE_TOP_Y + 0.002, macKbZ);
+  macGroup.add(macGrilleL, macGrilleR);
+
+  // Centered Flush Force Touch Glass Trackpad + thin precision chamfer outline
+  const macTpChamferGeo = track(
+    new THREE.ShapeGeometry(createRoundedRectShape(4.18, 2.48, 0.14))
+  );
+  macTpChamferGeo.rotateX(-Math.PI / 2);
+  const macTpChamfer = new THREE.Mesh(macTpChamferGeo, darkMetalMat);
+  macTpChamfer.position.set(0, LAPTOP_BASE_TOP_Y + 0.0012, 2.22);
+  macGroup.add(macTpChamfer);
+
+  const macTpGeo = track(new THREE.ShapeGeometry(createRoundedRectShape(4.12, 2.42, 0.12)));
+  macTpGeo.rotateX(-Math.PI / 2);
+  const macTrackpad = new THREE.Mesh(macTpGeo, macTrackpadMat);
+  macTrackpad.position.set(0, LAPTOP_BASE_TOP_Y + 0.0025, 2.22);
+  macGroup.add(macTrackpad);
+
+  // Recessed black clutch hinge trough & anodized hinge barrel (z = -3.55)
+  const macHingeTrough = new THREE.Mesh(
+    track(new THREE.BoxGeometry(8.5, 0.06, 0.34)),
+    deepCavityMat
+  );
+  macHingeTrough.position.set(0, LAPTOP_BASE_TOP_Y - 0.02, -3.5);
+  macGroup.add(macHingeTrough);
+
+  const macHingeBarrel = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.13, 0.13, 7.6, 20)),
+    darkMetalMat
+  );
+  macHingeBarrel.rotation.z = Math.PI / 2;
+  macHingeBarrel.position.set(0, LAPTOP_BASE_TOP_Y, -3.55);
+  macGroup.add(macHingeBarrel);
+
+  // MacBook Pro 16" Ultra-Thin CNC Aluminum Display Lid (108° opening angle)
+  const macLidPivot = new THREE.Group();
+  macLidPivot.position.set(0, LAPTOP_BASE_TOP_Y, -3.55);
+  macLidPivot.rotation.x = LAPTOP_LID_OPEN_ANGLE;
+
+  const macLidShape = createRoundedRectShape(LAPTOP_W - 0.07, 6.88, 0.4);
+  const macLidGeo = track(
+    new THREE.ExtrudeGeometry(macLidShape, {
+      depth: 0.08,
+      bevelEnabled: true,
+      bevelThickness: 0.03,
+      bevelSize: 0.035,
+      bevelSegments: 3,
+      curveSegments: 14,
+    })
+  );
+  const macLidShell = new THREE.Mesh(macLidGeo, macAluMat);
+  macLidShell.position.set(0, 3.52, -0.11); // Front face at z = 0, back face at z = -0.14
+  macLidShell.castShadow = true;
+  macLidPivot.add(macLidShell);
+
+  // Matte-black display rubber perimeter gasket + glossy black glass bezel
+  const macGasketGeo = track(new THREE.ShapeGeometry(createRoundedRectShape(10.5, 6.84, 0.36)));
+  const macGasket = new THREE.Mesh(macGasketGeo, rubberMat);
+  macGasket.position.set(0, 3.52, 0.002);
+  macLidPivot.add(macGasket);
+
+  const macBezelGeo = track(new THREE.ShapeGeometry(createRoundedRectShape(10.42, 6.76, 0.32)));
+  const macBezel = new THREE.Mesh(macBezelGeo, bezelMat);
+  macBezel.position.set(0, 3.52, 0.005);
+  macLidPivot.add(macBezel);
+
+  // Live 16:10 Liquid Retina XDR Screen (`macCanvas`)
+  const macScreen = new THREE.Mesh(track(new THREE.PlaneGeometry(10.14, 6.3375)), liveScreenMat);
+  macScreen.position.set(0, 3.55, 0.013);
+  macLidPivot.add(macScreen);
+
+  // Authentic macOS Camera Notch (flat top, rounded bottom corners dipping into screen)
+  const notchShape = createAsymmetricRoundedRectShape(1.38, 0.25, 0, 0, 0.075, 0.075);
+  const macCameraNotch = new THREE.Mesh(track(new THREE.ShapeGeometry(notchShape)), bezelMat);
+  macCameraNotch.position.set(0, 6.6, 0.018);
+  macLidPivot.add(macCameraNotch);
+
+  // FaceTime HD dark optical lens + subtle green LED indicator dot inside notch
+  const macCamLens = new THREE.Mesh(
+    track(new THREE.CircleGeometry(0.044, 16)),
+    track(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x0b1220,
+        roughness: 0.05,
+        metalness: 0.4,
+        clearcoat: 1.0,
+      })
+    )
+  );
+  macCamLens.position.set(0, 6.605, 0.022);
+  macLidPivot.add(macCamLens);
+
+  const macCamGlint = new THREE.Mesh(
+    track(new THREE.CircleGeometry(0.018, 12)),
+    track(
+      new THREE.MeshBasicMaterial({
+        color: 0x3b82f6,
+        transparent: true,
+        opacity: 0.45,
+      })
+    )
+  );
+  macCamGlint.position.set(-0.01, 6.612, 0.024);
+  macLidPivot.add(macCamGlint);
+
+  const macCamGreenLed = new THREE.Mesh(
+    track(new THREE.CircleGeometry(0.017, 12)),
     track(
       new THREE.MeshStandardMaterial({
-        color: 0x1e2430,
+        color: 0x22c55e,
+        emissive: 0x22c55e,
+        emissiveIntensity: 1.6,
+        roughness: 0.2,
+      })
+    )
+  );
+  macCamGreenLed.position.set(0.15, 6.605, 0.023);
+  macLidPivot.add(macCamGreenLed);
+
+  // Subtle mirrored metallic geometric emblem centered on back of aluminum lid
+  const mirrorEmblemMat = track(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x1e2430,
+      roughness: 0.06,
+      metalness: 0.98,
+      clearcoat: 1.0,
+    })
+  );
+  const emblemOuterShape = createRoundedRectShape(0.84, 0.84, 0.28);
+  const macBackEmblem = new THREE.Mesh(
+    track(new THREE.ShapeGeometry(emblemOuterShape)),
+    mirrorEmblemMat
+  );
+  macBackEmblem.rotation.set(0, Math.PI, Math.PI / 4);
+  macBackEmblem.position.set(0, 3.55, -0.144);
+  macLidPivot.add(macBackEmblem);
+
+  macGroup.add(macLidPivot);
+  tagExhibit(macGroup, 'macbook-host');
+  laptopAnchorGroup.add(macGroup);
+
+  // =========================================================================
+  // 3B. AUTHENTIC LATEST-GEN DELL XPS 14/16 (`dellGroup`, Windows / Linux)
+  // =========================================================================
+  const dellGroup = new THREE.Group();
+  dellGroup.name = 'DellXPS14_16';
+  dellGroup.visible = false;
+
+  const dellPlatinumMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xcfd5de, // Iconic CNC Platinum Silver aluminum
+      roughnessMap: aluRoughnessMap,
+      roughness: 0.21,
+      metalness: 0.9,
+    })
+  );
+  const dellDiamondCutMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9, // Bright diamond-cut chamfer highlights
+      roughness: 0.1,
+      metalness: 0.98,
+    })
+  );
+  const dellKeycapMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x22262e, // Zero-lattice matte-slate oversized keycaps
+      roughness: 0.46,
+      metalness: 0.12,
+    })
+  );
+  const dellBacklightMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf0f8ff,
+      emissive: 0xe0f2fe,
+      emissiveIntensity: 0.62,
+      roughness: 0.35,
+    })
+  );
+  const dellHapticGlassMat = track(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xd5dce6, // Seamless frosted Gorilla Glass palm rest (ZERO trackpad cutout!)
+      roughness: 0.15,
+      metalness: 0.2,
+      clearcoat: 0.96,
+      clearcoatRoughness: 0.12,
+    })
+  );
+  const dellStatusLedMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x60a5fa,
+      emissive: 0x60a5fa,
+      emissiveIntensity: 1.4,
+      roughness: 0.2,
+    })
+  );
+
+  // Two sleek horizontal Dell XPS rubber anti-slip bar feet underneath
+  const dellFootBarGeo = track(new THREE.BoxGeometry(8.8, 0.036, 0.3));
+  for (const fz of [-2.82, 2.82]) {
+    const bar = new THREE.Mesh(dellFootBarGeo, rubberMat);
+    bar.position.set(0, 0.074, fz);
+    dellGroup.add(bar);
+  }
+
+  // CNC Platinum Silver Aluminum Chassis (exact outer W = 10.6, D = 7.4, H = 0.42, top at y = 0.49)
+  const dellBaseShape = createRoundedRectShape(LAPTOP_W - 0.1, LAPTOP_D - 0.1, 0.34);
+  const dellBaseGeo = track(
+    new THREE.ExtrudeGeometry(dellBaseShape, {
+      depth: 0.34,
+      bevelEnabled: true,
+      bevelThickness: 0.04,
+      bevelSize: 0.05,
+      bevelSegments: 2, // Sharper diamond-cut CNC bevel profile
+      curveSegments: 12,
+    })
+  );
+  dellBaseGeo.rotateX(Math.PI / 2);
+  const dellBaseBody = new THREE.Mesh(dellBaseGeo, dellPlatinumMat);
+  dellBaseBody.position.set(0, 0.45, 0);
+  dellBaseBody.castShadow = true;
+  dellBaseBody.receiveShadow = true;
+  dellGroup.add(dellBaseBody);
+
+  // Crisp bright diamond-cut top perimeter chamfer highlight
+  const dellChamferRingGeo = track(
+    new THREE.ShapeGeometry(createRoundedRectRingShape(LAPTOP_W - 0.08, LAPTOP_D - 0.08, 0.34, 0.055))
+  );
+  dellChamferRingGeo.rotateX(-Math.PI / 2);
+  const dellChamferRing = new THREE.Mesh(dellChamferRingGeo, dellDiamondCutMat);
+  dellChamferRing.position.set(0, LAPTOP_BASE_TOP_Y + 0.0012, 0);
+  dellGroup.add(dellChamferRing);
+
+  // Subtle front-lip Dell XPS status indicator LED bar
+  const dellStatusLed = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.46, 0.024, 0.022)),
+    dellStatusLedMat
+  );
+  dellStatusLed.position.set(0, 0.28, LAPTOP_D / 2 + 0.002);
+  dellGroup.add(dellStatusLed);
+
+  // Authentic Dell XPS Side I/O Ports (y = 0.25)
+  // Right Side (x = +5.30): Thunderbolt 4 USB-C at EXACT z = -1.65 + microSD + 3.5mm jack
+  addUsbCPort(dellGroup, 1, 0.25, -1.65); // Matches MacBook & cable anchor to the millimeter!
+  addSdSlot(dellGroup, 1, 0.25, -0.9, 0.38, 0.052); // microSD card slot
+  addHeadphoneJack(dellGroup, 1, 0.25, -0.25);
+
+  // Left Side (x = -5.30): Two Thunderbolt 4 USB-C ports
+  addUsbCPort(dellGroup, -1, 0.25, -2.1);
+  addUsbCPort(dellGroup, -1, 0.25, -1.3);
+
+  // Flanking CNC Micro-Perforated Top-Firing Quad Speaker Grilles
+  const dellSpeakerTex = track(
+    createSpeakerGrilleTexture('#161a22', '#c8cfd9', 15, 64, maxAnisotropy)
+  );
+  const dellSpeakerMat = track(
+    new THREE.MeshStandardMaterial({
+      map: dellSpeakerTex,
+      roughness: 0.3,
+      metalness: 0.78,
+    })
+  );
+  const dellGrilleGeo = track(new THREE.PlaneGeometry(0.8, 3.46));
+  const dellGrilleL = new THREE.Mesh(dellGrilleGeo, dellSpeakerMat);
+  dellGrilleL.rotation.x = -Math.PI / 2;
+  dellGrilleL.position.set(-4.72, LAPTOP_BASE_TOP_Y + 0.0022, -0.82);
+  const dellGrilleR = new THREE.Mesh(dellGrilleGeo, dellSpeakerMat);
+  dellGrilleR.rotation.x = -Math.PI / 2;
+  dellGrilleR.position.set(4.72, LAPTOP_BASE_TOP_Y + 0.0022, -0.82);
+  dellGroup.add(dellGrilleL, dellGrilleR);
+
+  // Signature Illuminated Capacitive Touch Function Row (flush glowing glass strip above keyboard!)
+  const dellKbW = 8.44;
+  const { map: touchBarMap, emissiveMap: touchBarEmissive } =
+    createDellCapacitiveTouchBarTexture(maxAnisotropy);
+  track(touchBarMap);
+  track(touchBarEmissive);
+  const dellTouchBarMat = track(
+    new THREE.MeshStandardMaterial({
+      map: touchBarMap,
+      emissiveMap: touchBarEmissive,
+      emissive: new THREE.Color(0xf0f8ff),
+      emissiveIntensity: 1.25,
+      roughness: 0.14,
+      metalness: 0.22,
+    })
+  );
+  const dellTouchBar = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(dellKbW, 0.38)),
+    dellTouchBarMat
+  );
+  dellTouchBar.rotation.x = -Math.PI / 2;
+  dellTouchBar.position.set(0, LAPTOP_BASE_TOP_Y + 0.003, -2.34);
+  dellGroup.add(dellTouchBar);
+
+  // Zero-Lattice Edge-to-Edge Oversized Square Keycaps (InstancedMesh)
+  const dellKbD = 2.94;
+  const dellKbZ = -0.6;
+
+  const dellBacklightBed = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(dellKbW, dellKbD)),
+    dellBacklightMat
+  );
+  dellBacklightBed.rotation.x = -Math.PI / 2;
+  dellBacklightBed.position.set(0, LAPTOP_BASE_TOP_Y + 0.003, dellKbZ);
+  dellGroup.add(dellBacklightBed);
+
+  const dellKeys = buildDellKeycapLayout();
+  const dellKeyMesh = track(new THREE.InstancedMesh(unitKeycapGeo, dellKeycapMat, dellKeys.length));
+  const dellKeyHeight = 0.032;
+  const dellKeyCenterY = LAPTOP_BASE_TOP_Y + 0.0035 + dellKeyHeight * 0.5;
+
+  dellKeys.forEach((k, idx) => {
+    const cx = (k.nx + k.nw * 0.5 - 0.5) * dellKbW;
+    const cz = dellKbZ + (k.ny + k.nh * 0.5 - 0.5) * dellKbD;
+    // Ultra-tight zero-lattice hairline gap (0.022) for oversized edge-to-edge XPS squares!
+    const kw = Math.max(0.05, k.nw * dellKbW - 0.022);
+    const kd = Math.max(0.05, k.nh * dellKbD - 0.022);
+    instDummy.position.set(cx, dellKeyCenterY, cz);
+    instDummy.rotation.set(0, 0, 0);
+    instDummy.scale.set(kw, dellKeyHeight, kd);
+    instDummy.updateMatrix();
+    dellKeyMesh.setMatrixAt(idx, instDummy.matrix);
+  });
+  dellKeyMesh.instanceMatrix.needsUpdate = true;
+  dellKeyMesh.receiveShadow = true;
+  dellGroup.add(dellKeyMesh);
+
+  // Crisp bright white Dell XPS keycap legend overlay
+  const dellLegendTex = track(
+    createKeycapLegendTexture(dellKeys, maxAnisotropy, 'rgba(248, 250, 252, 0.94)', '600')
+  );
+  const dellLegendPlane = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(dellKbW, dellKbD)),
+    track(
+      new THREE.MeshBasicMaterial({
+        map: dellLegendTex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      })
+    )
+  );
+  dellLegendPlane.rotation.x = -Math.PI / 2;
+  dellLegendPlane.position.set(0, LAPTOP_BASE_TOP_Y + 0.037, dellKbZ);
+  dellGroup.add(dellLegendPlane);
+
+  // Iconic Seamless Edge-to-Edge Haptic Frosted Gorilla Glass Palm Rest (NO trackpad cutout!)
+  const dellPalmShape = createAsymmetricRoundedRectShape(10.36, 2.58, 0.04, 0.04, 0.28, 0.28);
+  const dellPalmGeo = track(new THREE.ShapeGeometry(dellPalmShape));
+  dellPalmGeo.rotateX(-Math.PI / 2);
+  const dellPalmRest = new THREE.Mesh(dellPalmGeo, dellHapticGlassMat);
+  dellPalmRest.position.set(0, LAPTOP_BASE_TOP_Y + 0.0028, 2.28);
+  dellGroup.add(dellPalmRest);
+
+  // Minimalist twin rear dark hinge barrels (flush sleek Dell XPS silhouette)
+  const dellHingeBar = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.11, 0.11, 6.9, 16)),
+    darkMetalMat
+  );
+  dellHingeBar.rotation.z = Math.PI / 2;
+  dellHingeBar.position.set(0, LAPTOP_BASE_TOP_Y - 0.01, -3.55);
+  dellGroup.add(dellHingeBar);
+
+  // Dell XPS 4-Sided InfinityEdge Display Lid (108° opening angle, NO camera notch!)
+  const dellLidPivot = new THREE.Group();
+  dellLidPivot.position.set(0, LAPTOP_BASE_TOP_Y, -3.55);
+  dellLidPivot.rotation.x = LAPTOP_LID_OPEN_ANGLE;
+
+  const dellLidShape = createRoundedRectShape(LAPTOP_W - 0.07, 6.88, 0.3);
+  const dellLidGeo = track(
+    new THREE.ExtrudeGeometry(dellLidShape, {
+      depth: 0.075,
+      bevelEnabled: true,
+      bevelThickness: 0.03,
+      bevelSize: 0.035,
+      bevelSegments: 2,
+      curveSegments: 12,
+    })
+  );
+  const dellLidShell = new THREE.Mesh(dellLidGeo, dellPlatinumMat);
+  dellLidShell.position.set(0, 3.52, -0.105);
+  dellLidShell.castShadow = true;
+  dellLidPivot.add(dellLidShell);
+
+  // Bright diamond-cut perimeter edge on lid
+  const dellLidEdgeGeo = track(
+    new THREE.ShapeGeometry(createRoundedRectRingShape(10.54, 6.9, 0.3, 0.045))
+  );
+  const dellLidEdge = new THREE.Mesh(dellLidEdgeGeo, dellDiamondCutMat);
+  dellLidEdge.position.set(0, 3.52, 0.001);
+  dellLidPivot.add(dellLidEdge);
+
+  // Full edge-to-edge 4-sided InfinityEdge Gorilla Glass black bezel
+  const dellBezelGeo = track(new THREE.ShapeGeometry(createRoundedRectShape(10.46, 6.82, 0.24)));
+  const dellBezel = new THREE.Mesh(dellBezelGeo, bezelMat);
+  dellBezel.position.set(0, 3.52, 0.004);
+  dellLidPivot.add(dellBezel);
+
+  // Live 16:10 InfinityEdge Screen (`macCanvas`) with razor-thin symmetrical borders on all 4 sides
+  const dellScreen = new THREE.Mesh(track(new THREE.PlaneGeometry(10.22, 6.3875)), liveScreenMat);
+  dellScreen.position.set(0, 3.55, 0.013);
+  dellLidPivot.add(dellScreen);
+
+  // Tiny 2mm recessed webcam dot + Windows Hello IR pips tucked into ultra-thin top bezel (NO NOTCH!)
+  const dellCamDot = new THREE.Mesh(
+    track(new THREE.CircleGeometry(0.03, 14)),
+    track(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x0f172a,
+        roughness: 0.06,
+        metalness: 0.5,
+        clearcoat: 1.0,
+      })
+    )
+  );
+  dellCamDot.position.set(0, 6.83, 0.016);
+  dellLidPivot.add(dellCamDot);
+
+  const dellIrDotGeo = track(new THREE.CircleGeometry(0.016, 10));
+  const dellIrMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0x334155,
+    })
+  );
+  const dellIrL = new THREE.Mesh(dellIrDotGeo, dellIrMat);
+  dellIrL.position.set(-0.14, 6.83, 0.016);
+  const dellIrR = new THREE.Mesh(dellIrDotGeo, dellIrMat);
+  dellIrR.position.set(0.14, 6.83, 0.016);
+  dellLidPivot.add(dellIrL, dellIrR);
+
+  // Subtle crisp `XPS` micro-badge centered on the bottom InfinityEdge glass chin
+  const xpsChinTex = track(
+    createWordmarkDecalTexture(
+      'XPS',
+      'rgba(203, 213, 225, 0.72)',
+      256,
+      64,
+      '500 30px "Segoe UI", system-ui, sans-serif',
+      28
+    )
+  );
+  const xpsChinBadge = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(0.72, 0.18)),
+    track(
+      new THREE.MeshBasicMaterial({
+        map: xpsChinTex,
+        transparent: true,
+        depthWrite: false,
+      })
+    )
+  );
+  xpsChinBadge.position.set(0, 0.23, 0.016);
+  dellLidPivot.add(xpsChinBadge);
+
+  // Centered chrome `DELL` precision wordmark decal on back of Platinum Silver lid
+  const dellBackLogoTex = track(
+    createWordmarkDecalTexture(
+      'DELL',
+      'rgba(241, 245, 249, 0.92)',
+      512,
+      160,
+      '800 84px "Segoe UI", Arial, sans-serif',
+      0,
+      true
+    )
+  );
+  const dellBackLogo = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(2.35, 0.74)),
+    track(
+      new THREE.MeshStandardMaterial({
+        map: dellBackLogoTex,
+        transparent: true,
         roughness: 0.12,
         metalness: 0.96,
+        depthWrite: false,
       })
     )
   );
-  lidBackEmblem.rotation.y = Math.PI;
-  lidBackEmblem.position.set(0, 3.55, -0.195);
-  lidPivot.add(lidBackEmblem);
+  dellBackLogo.rotation.y = Math.PI;
+  dellBackLogo.position.set(0, 3.55, -0.14);
+  dellLidPivot.add(dellBackLogo);
 
-  macGroup.add(lidPivot);
-  tagExhibit(macGroup, 'macbook-host');
-  group.add(macGroup);
+  dellGroup.add(dellLidPivot);
+  tagExhibit(dellGroup, 'macbook-host');
+  laptopAnchorGroup.add(dellGroup);
+
+  group.add(laptopAnchorGroup);
 
   // =========================================================================
   // 4. SMARTPHONE ON ANODIZED MAGSAFE STAND (`web-mixer-island` at (9.5, 0, 5.5))
@@ -1319,9 +2523,7 @@ export function createDeskAndMacBook(
   // =========================================================================
   // UPDATE LOOP
   // =========================================================================
-  const targetChassisColor = new THREE.Color();
-  const targetTrackpadColor = new THREE.Color();
-  const targetLedColor = new THREE.Color();
+  const targetDellLedColor = new THREE.Color();
   let boothsReveal = 0;
 
   function update(
@@ -1331,7 +2533,7 @@ export function createDeskAndMacBook(
     mode: WorldMode,
     chapter: ChapterId
   ): void {
-    // 1. Live MacBook & Smartphone screen canvas refreshes
+    // 1. Live MacBook / Dell XPS & Smartphone screen canvas refreshes
     macTexture.needsUpdate = true;
     phoneTexture.needsUpdate = true;
 
@@ -1367,33 +2569,16 @@ export function createDeskAndMacBook(
       mode === 'harness' ? 0x22d3ee : mode === 'foundry' ? 0x818cf8 : 0x38bdf8;
     inlayMat.color.setHex(inlayColor);
 
-    // 4. Switchable Laptop chassis finish + camera notch (macOS / Windows / Linux)
-    if (snap.hostPlatform === 'macOS') {
-      targetChassisColor.setHex(0xd2d8e0);
-      targetTrackpadColor.setHex(0xaab4c2);
-      targetLedColor.setHex(0x38bdf8);
-      chassisMat.metalness = THREE.MathUtils.lerp(chassisMat.metalness, 0.88, lerpRate);
-      chassisMat.roughness = THREE.MathUtils.lerp(chassisMat.roughness, 0.24, lerpRate);
-      cameraNotch.visible = true;
-    } else if (snap.hostPlatform === 'Windows') {
-      targetChassisColor.setHex(0x272d38);
-      targetTrackpadColor.setHex(0x1f2530);
-      targetLedColor.setHex(0x60a5fa);
-      chassisMat.metalness = THREE.MathUtils.lerp(chassisMat.metalness, 0.58, lerpRate);
-      chassisMat.roughness = THREE.MathUtils.lerp(chassisMat.roughness, 0.38, lerpRate);
-      cameraNotch.visible = false;
-    } else {
-      targetChassisColor.setHex(0x303846);
-      targetTrackpadColor.setHex(0x232a36);
-      targetLedColor.setHex(0x34d399);
-      chassisMat.metalness = THREE.MathUtils.lerp(chassisMat.metalness, 0.72, lerpRate);
-      chassisMat.roughness = THREE.MathUtils.lerp(chassisMat.roughness, 0.32, lerpRate);
-      cameraNotch.visible = false;
+    // 4. Switchable Photorealistic Laptop Model (Apple MacBook Pro 16" vs Dell XPS 14/16)
+    const isMacOS = snap.hostPlatform === 'macOS';
+    macGroup.visible = isMacOS;
+    dellGroup.visible = !isMacOS;
+
+    if (!isMacOS) {
+      targetDellLedColor.setHex(snap.hostPlatform === 'Windows' ? 0x93c5fd : 0x34d399);
+      dellStatusLedMat.color.lerp(targetDellLedColor, lerpRate);
+      dellStatusLedMat.emissive.lerp(targetDellLedColor, lerpRate);
     }
-    chassisMat.color.lerp(targetChassisColor, lerpRate);
-    trackpadMat.color.lerp(targetTrackpadColor, lerpRate);
-    statusLedMat.color.lerp(targetLedColor, lerpRate);
-    statusLedMat.emissive.lerp(targetLedColor, lerpRate);
 
     // Subtle warm lamp breathing
     lampLight.intensity = 33 + Math.sin(elapsed * 1.2) * 1.5;
