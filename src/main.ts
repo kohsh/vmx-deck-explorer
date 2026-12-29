@@ -1032,6 +1032,28 @@ function bootstrap(): void {
         world.flyToPosition(m.cameraPos, m.cameraLookAt, 1.15);
       },
       onOpenLibrary: () => openLibrary(),
+      onResetAll: () => {
+        stopScenario();
+        clearModuleTestTimers();
+        inspector.close();
+        library.close();
+        world.selectModule(null);
+        moduleInspector.selectModule(null);
+        phoneRenderer.setShowPairing(false);
+        world.setPhoneShowingPairing(false);
+        deck.setHostPlatform('macOS');
+        deck.selectBoard('stm32f411ce_blackpill');
+        deck.setScreenMode('MIXER_LIST');
+        deck.triggerBootloaderAction('confirm-trial');
+        achievements.reset();
+        achievements.recordScreenMode(deck.getSnapshot().screenMode);
+        achievements.recordBoard(deck.getSnapshot().activeBoard);
+        achievements.recordPlatform(deck.getSnapshot().hostPlatform);
+        lastStagedMissionId = null;
+        story.restartCampaign();
+        audio.playUiClick('chime');
+        hud.showToast('Started fresh — all missions and achievements cleared!');
+      },
     },
     ACHIEVEMENTS,
   );

@@ -20,6 +20,7 @@ export interface StoryOverlayCallbacks {
   onJumpToMission: (index: number) => void;
   onFlyToWaypoint: () => void;
   onOpenLibrary: () => void;
+  onResetAll?: () => void;
 }
 
 type ModalTab = 'missions' | 'achievements';
@@ -343,6 +344,10 @@ export class StoryOverlay {
         this.missionLogOpen = false;
         this.callbacks.onRestartCampaign();
         break;
+      case 'reset-all':
+        this.missionLogOpen = false;
+        this.callbacks.onResetAll?.();
+        break;
       case 'enter-sandbox':
         this.missionLogOpen = false;
         this.callbacks.onEnterSandbox();
@@ -452,6 +457,14 @@ export class StoryOverlay {
   }
 
   private renderTitleScreen(): string {
+    const hasProgress =
+      this.achievementSnap.unlockedCount > 0 ||
+      (this.lastSnapshot?.completedMissions.length ?? 0) > 0;
+    const resetTitleBtn = hasProgress
+      ? `<button type="button" class="story-btn story-btn-subtle" data-story-action="reset-all" title="Clear all saved missions and achievements">
+           ↺ Start Fresh (${this.achievementSnap.unlockedCount} 🏆)
+         </button>`
+      : '';
     return `
       <div class="story-title-backdrop" role="dialog" aria-modal="true" aria-label="VMX Deck Day One Onboarding">
         <div class="story-title-card">
@@ -477,6 +490,7 @@ export class StoryOverlay {
             <button type="button" class="story-btn story-btn-glass" data-story-action="enter-sandbox">
               Explore Freely (Sandbox)
             </button>
+            ${resetTitleBtn}
           </div>
 
           <div class="story-title-legend">
@@ -1046,7 +1060,10 @@ export class StoryOverlay {
             <div class="story-log-footer-left">
               ${modeButtonHtml}
               <button type="button" class="story-btn story-btn-subtle story-btn-sm" data-story-action="restart-campaign">
-                Restart Campaign
+                Restart Story
+              </button>
+              <button type="button" class="story-btn story-btn-subtle story-btn-sm" data-story-action="reset-all" title="Clear all mission progress and achievements">
+                ↺ Reset All &amp; Achievements
               </button>
             </div>
             <button type="button" class="story-btn story-btn-glass story-btn-sm" data-story-action="open-library">
