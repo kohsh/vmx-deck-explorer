@@ -118,6 +118,7 @@ export class HudController {
   private lastPacketSig = '';
   private lastMode: WorldMode | null = null;
   private lastChapter: ChapterId | null = null;
+  private storyModeActive = false;
   private lastBoard: BoardId | null = null;
   private lastPlatform: 'macOS' | 'Windows' | 'Linux' | null = null;
   private lastAudioRunning: boolean | null = null;
@@ -491,10 +492,10 @@ export class HudController {
   }
 
   private renderChapterGuide(chapter: ChapterId, snap: VirtualDeckSnapshot): void {
-    const showGuide = chapter !== 4;
+    const showGuide = chapter <= 3 && !this.storyModeActive;
     this.chapterGuideCard.classList.toggle('visible', showGuide);
     this.chapterGuideHint.classList.toggle('visible', showGuide);
-    this.zoneDockWrap.classList.toggle('visible', chapter === 4);
+    this.zoneDockWrap.classList.toggle('visible', chapter === 4 && !this.storyModeActive);
 
     if (!showGuide) return;
 
@@ -778,6 +779,21 @@ export class HudController {
     this.tourTitle.textContent = ex ? `${track.title} — ${ex.title}` : track.title;
     this.tourNarration.textContent = stop ? stop.narration : track.description;
     this.tourBanner.classList.add('visible');
+  }
+
+  public setStoryModeActive(active: boolean): void {
+    if (this.storyModeActive === active) return;
+    this.storyModeActive = active;
+    if (active) {
+      this.chapterGuideCard.classList.remove('visible');
+      this.chapterGuideHint.classList.remove('visible');
+      this.zoneDockWrap.classList.remove('visible');
+    } else {
+      const ch = this.lastChapter ?? 1;
+      this.chapterGuideCard.classList.toggle('visible', ch <= 3);
+      this.chapterGuideHint.classList.toggle('visible', ch <= 3);
+      this.zoneDockWrap.classList.toggle('visible', ch === 4);
+    }
   }
 
   public showToast(message: string): void {

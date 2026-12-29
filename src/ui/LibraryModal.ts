@@ -10,6 +10,7 @@ export interface LibraryCallbacks {
   onClose: () => void;
   onFlyToExhibit: (exhibitId: string) => void;
   onStartTrack: (trackId: string) => void;
+  onAskLibrarian?: (question: string) => void;
 }
 
 function escapeHtml(text: string): string {
@@ -284,6 +285,7 @@ export class LibraryModal {
   private askAria(question: string): void {
     this.currentAnswer = this.librarian.ask(question);
     this.renderAriaAnswer();
+    this.callbacks.onAskLibrarian?.(question);
   }
 
   private renderAriaAnswer(): void {

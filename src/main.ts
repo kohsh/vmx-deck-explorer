@@ -13,10 +13,12 @@ import {
   EXHIBITS,
   LEARNING_TRACKS,
 } from './data/knowledgeGraph.ts';
+import { STORY_MISSIONS, type StoryEventType } from './data/storyCampaign.ts';
 import { StudioAudioEngine } from './sim/audioEngine.ts';
 import { LibrarianEngine } from './sim/librarian.ts';
 import { MacScreenRenderer } from './sim/macScreenRenderer.ts';
 import { PhoneScreenRenderer } from './sim/phoneScreenRenderer.ts';
+import { StoryEngine, type StorySnapshot } from './sim/storyEngine.ts';
 import { TftScreenRenderer } from './sim/tftRenderer.ts';
 import { VirtualDeckSim } from './sim/virtualDeck.ts';
 import type {
@@ -31,6 +33,7 @@ import { HudController } from './ui/HudController.ts';
 import { InspectorPanel } from './ui/InspectorPanel.ts';
 import { LibraryModal } from './ui/LibraryModal.ts';
 import { ModuleInspector } from './ui/ModuleInspector.ts';
+import { StoryOverlay } from './ui/StoryOverlay.ts';
 import { WorldEngine } from './world/WorldEngine.ts';
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -50,6 +53,7 @@ function bootstrap(): void {
   const hudRoot = document.getElementById('hud-root');
   const moduleRoot = document.getElementById('module-root');
   const inspectorRoot = document.getElementById('inspector-root');
+  const storyRoot = document.getElementById('story-root');
   const libraryRoot = document.getElementById('library-root');
   const harnessRoot = document.getElementById('harness-root');
 
@@ -59,6 +63,7 @@ function bootstrap(): void {
     !hudRoot ||
     !moduleRoot ||
     !inspectorRoot ||
+    !storyRoot ||
     !libraryRoot ||
     !harnessRoot
   ) {
@@ -79,18 +84,20 @@ function bootstrap(): void {
   const fpsPillBtn = document.getElementById('fps-mode-pill') as HTMLButtonElement;
   const fpsPillText = document.getElementById('fps-pill-text')!;
 
-  // ── Core Simulation, Audio & Renderers ────────────────────────────────────
+  // ── Core Simulation, Audio, Story & Renderers ─────────────────────────────
   const deck = new VirtualDeckSim();
   const audio = new StudioAudioEngine();
   const tftRenderer = new TftScreenRenderer();
   const macRenderer = new MacScreenRenderer();
   const phoneRenderer = new PhoneScreenRenderer();
   const librarian = new LibrarianEngine();
+  const story = new StoryEngine();
 
   let currentChapter: ChapterId = 1;
   let currentMode: WorldMode = 'studio';
   let nearExhibitId: string | null = null;
   let lastPointerPos = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
+  let lastStagedMissionId: string | null = null;
 
   // Guided Tour state
   let activeTrack: LearningTrack | null = null;
@@ -109,7 +116,7 @@ function bootstrap(): void {
     lastPointerPos = { x: ev.clientX, y: ev.clientY };
   });
 
-  // ── Helpers for Chapter, Mode, Audio, Tracks, Modules & Scenarios ─────────
+  // ── Helpers for Chapter, Mode, Story, Audio, Tracks, Modules & Scenarios ──
   const stopScenario = (): void => {
     if (activeScenarioTimer !== null) {
       window.clearTimeout(activeScenarioTimer);
@@ -127,6 +134,22 @@ function bootstrap(): void {
       window.clearTimeout(id);
     }
     moduleTestTimers = [];
+  };
+
+  const recordStoryEvent = (type: StoryEventType, value?: string): void => {
+    const snap = story.getSnapshot();
+    if (snap.mode !== 'story') return;
+    const prevComplete = snap.missionComplete;
+    const completedNew = story.recordEvent(type, value);
+    if (completedNew) {
+      const nextSnap = story.getSnapshot();
+      audio.playUiClick('chime');
+      if (!prevComplete && nextSnap.missionComplete) {
+        hud.showToast(`Mission ${nextSnap.mission.number} Complete — ${nextSnap.mission.title}!`);
+      } else {
+        hud.showToast('Objective completed!');
+      }
+    }
   };
 
   const applyMode = (mode: WorldMode, announce = true): void => {
@@ -150,13 +173,16 @@ function bootstrap(): void {
     }
   };
 
-  const applyChapter = (chapter: ChapterId, announce = true): void => {
+  const applyChapter = (chapter: ChapterId, announce = true, moveCamera = true): void => {
     currentChapter = chapter;
     if (chapter < 4 && currentMode !== 'studio') {
       currentMode = 'studio';
       world.setMode('studio');
     }
     world.setChapter(chapter);
+    if (!moveCamera) {
+      // Caller will immediately override camera with mission framing
+    }
     moduleInspector.setVisible(chapter === 3);
     if (chapter !== 3) {
       world.selectModule(null);
@@ -178,6 +204,40 @@ function bootstrap(): void {
     }
   };
 
+  const stageMission = (snap: StorySnapshot, forceCamera = false): void => {
+    const isStoryOrTitle = snap.mode !== 'sandbox';
+    hud.setStoryModeActive(isStoryOrTitle);
+
+    if (snap.mode === 'title') {
+      world.setStoryWaypoint(null);
+      lastStagedMissionId = null;
+      return;
+    }
+
+    if (snap.mode === 'sandbox' || snap.allMissionsComplete) {
+      world.setStoryWaypoint(null);
+      lastStagedMissionId = null;
+      return;
+    }
+
+    const m = snap.mission;
+    const isNewMission = lastStagedMissionId !== m.id;
+    if (isNewMission || forceCamera) {
+      lastStagedMissionId = m.id;
+      applyChapter(m.chapter, false, false);
+      if (m.worldMode !== currentMode) {
+        currentMode = m.worldMode;
+        world.setMode(m.worldMode);
+        harnessOverlay.setMode(m.chapter === 4 ? m.worldMode : 'studio');
+      }
+      world.flyToPosition(m.cameraPos, m.cameraLookAt, 1.35);
+      world.setStoryWaypoint(m.waypointPosition, m.actNumber === 5 ? 0xf59e0b : 0x38bdf8);
+      hud.update(deck.getSnapshot(), currentMode, currentChapter);
+    } else {
+      world.setStoryWaypoint(m.waypointPosition, m.actNumber === 5 ? 0xf59e0b : 0x38bdf8);
+    }
+  };
+
   const toggleAudio = (): void => {
     if (audio.isRunning()) {
       audio.stop();
@@ -189,13 +249,13 @@ function bootstrap(): void {
       deck.setAudioRunning(audio.isRunning());
       audio.playUiClick('chime');
       hud.showToast('Live Web Audio running — turn K2 or drag sliders on the Laptop or Phone!');
+      recordStoryEvent('audio-started');
     }
   };
 
   const focusExhibit = (exhibitId: string, openInspector = true): void => {
     const ex = EXHIBIT_MAP[exhibitId];
     if (!ex) return;
-    // Automatically step forward to the chapter where that exhibit lives if hidden
     if (
       (exhibitId === 'vmx-pavilion' ||
         exhibitId === 'embr-pavilion' ||
@@ -217,6 +277,7 @@ function bootstrap(): void {
       moduleInspector.selectModule(null);
       world.selectModule(null);
       inspector.open(exhibitId, deck.getSnapshot());
+      recordStoryEvent('exhibit-inspected', exhibitId);
     }
   };
 
@@ -259,6 +320,7 @@ function bootstrap(): void {
       moduleInspector.appendTestRun(moduleId, [...accumulated]);
       audio.playUiClick('chime');
       hud.showToast(`PASS: ${mod.cmakeTarget} isolated tests green!`);
+      recordStoryEvent('module-tested', moduleId);
     }, accum + 180);
     moduleTestTimers.push(doneTid);
   };
@@ -281,6 +343,7 @@ function bootstrap(): void {
   const startTrack = (trackId: string): void => {
     const track = LEARNING_TRACKS.find((t) => t.id === trackId) ?? null;
     if (!track) return;
+    story.enterSandbox();
     activeTrack = track;
     activeStopIndex = 0;
     library.close();
@@ -311,15 +374,20 @@ function bootstrap(): void {
     if (action === 'cw') {
       deck.turnK1(1);
       audio.playUiClick('encoder');
+      recordStoryEvent('k1-used');
     } else if (action === 'ccw') {
       deck.turnK1(-1);
       audio.playUiClick('encoder');
+      recordStoryEvent('k1-used');
     } else if (action === 'press') {
       deck.pressK1Short();
       audio.playUiClick('button');
+      recordStoryEvent('k1-used');
+      recordStoryEvent('screen-cycled');
     } else {
       deck.pressK1Long();
       audio.playUiClick('button');
+      recordStoryEvent('k1-used');
     }
   };
 
@@ -327,12 +395,15 @@ function bootstrap(): void {
     if (action === 'cw') {
       deck.turnK2(1);
       audio.playUiClick('encoder');
+      recordStoryEvent('k2-used');
     } else if (action === 'ccw') {
       deck.turnK2(-1);
       audio.playUiClick('encoder');
+      recordStoryEvent('k2-used');
     } else {
       deck.pressK2Short();
       audio.playUiClick('button');
+      recordStoryEvent('k2-used');
     }
   };
 
@@ -355,6 +426,7 @@ function bootstrap(): void {
       audio.playUiClick('chime');
     }
     hud.showToast(`Boot/Link Action: ${action}`);
+    recordStoryEvent('bootloader-tested', action);
   };
 
   const executeStepEffect = (effect: string | undefined): void => {
@@ -446,6 +518,7 @@ function bootstrap(): void {
       `[INFO] Starting "${scenario.title}" (${scenario.steps.length} steps)...`,
     ];
     harnessOverlay.setRunningState(scenario.id, 0, scenarioLogs);
+    recordStoryEvent('harness-run', scenario.id);
 
     if (scenario.category === 'bootloader') {
       world.flyToExhibit('bootloader-vault');
@@ -484,6 +557,12 @@ function bootstrap(): void {
     advanceStep();
   };
 
+  const openLibrary = (docId?: string): void => {
+    world.exitPointerLock();
+    library.open(docId);
+    recordStoryEvent('library-opened');
+  };
+
   // ── 3D World Engine ───────────────────────────────────────────────────────
   const world = new WorldEngine(
     canvas,
@@ -492,13 +571,15 @@ function bootstrap(): void {
     phoneRenderer.canvas,
     {
       onSelectExhibit: (exhibitId) => {
+        if (story.getSnapshot().mode === 'title') return;
         if (exhibitId === 'grand-library') {
-          library.open();
+          openLibrary();
           return;
         }
         focusExhibit(exhibitId, true);
       },
       onSelectModule: (moduleId) => {
+        if (story.getSnapshot().mode === 'title') return;
         if (currentChapter !== 3) {
           applyChapter(3, false);
         }
@@ -506,6 +587,7 @@ function bootstrap(): void {
         world.selectModule(moduleId);
         moduleInspector.selectModule(moduleId);
         audio.playUiClick('button');
+        recordStoryEvent('module-selected', moduleId);
       },
       onHoverExhibit: (exhibitId) => {
         const ex = exhibitId ? EXHIBIT_MAP[exhibitId] ?? null : null;
@@ -518,13 +600,13 @@ function bootstrap(): void {
       },
       onInteractK1: (action) => handleK1(action),
       onInteractK2: (action) => handleK2(action),
-      onOpenLibrary: () => library.open(),
+      onOpenLibrary: () => openLibrary(),
       onPointerLockChange: (locked) => {
         reticleEl.classList.toggle('active', locked);
         fpsPillBtn.classList.toggle('locked', locked);
         fpsPillText.textContent = locked
           ? 'FPS Mouse Look Active · Move Mouse to Steer · WASD Move · [Esc] Release Cursor'
-          : 'Click scene or press [F] for FPS Mouse Look · WASD Move';
+          : 'Click scene or press [F] for FPS Mouse Look · WASD Move · [J] Mission Log';
         if (!locked) {
           targetLabelEl.classList.remove('visible');
           reticleEl.classList.remove('has-target');
@@ -552,10 +634,7 @@ function bootstrap(): void {
     onChapterChange: (chapter) => applyChapter(chapter, true),
     onModeChange: (mode) => applyMode(mode, true),
     onToggleAudio: () => toggleAudio(),
-    onOpenLibrary: () => {
-      world.exitPointerLock();
-      library.open();
-    },
+    onOpenLibrary: () => openLibrary(),
     onFlyToExhibit: (exhibitId) => focusExhibit(exhibitId, true),
     onStartTrack: (trackId) => startTrack(trackId),
     onStopTrack: () => stopTrack(),
@@ -566,6 +645,7 @@ function bootstrap(): void {
       deck.selectBoard(boardId);
       audio.playUiClick('chime');
       hud.showToast(`Swapped MCU board to ${boardId}`);
+      recordStoryEvent('board-swapped', boardId);
     },
     onSelectPlatform: (platform) => {
       deck.setHostPlatform(platform);
@@ -575,10 +655,12 @@ function bootstrap(): void {
           ? 'Host OS: Linux PipeWire/PulseAudio (150% volume boost enabled!)'
           : `Host OS: ${platform} laptop view active`,
       );
+      recordStoryEvent('platform-switched', platform);
     },
     onTogglePhonePairing: () => {
       phoneRenderer.setShowPairing(!phoneRenderer.getShowPairing());
       audio.playUiClick('button');
+      recordStoryEvent('phone-pairing-toggled');
     },
   });
 
@@ -592,6 +674,7 @@ function bootstrap(): void {
       moduleInspector.selectModule(moduleId);
       if (moduleId) {
         audio.playUiClick('button');
+        recordStoryEvent('module-selected', moduleId);
       }
     },
     onRunModuleTests: (moduleId) => runModuleUnitTests(moduleId),
@@ -607,42 +690,49 @@ function bootstrap(): void {
       onSelectExhibit: (exhibitId) => focusExhibit(exhibitId, true),
       onOpenDocInLibrary: (docId) => {
         inspector.close();
-        library.open(docId);
+        openLibrary(docId);
       },
       onSetSessionVolume: (sessionId, vol) => {
         const src =
           inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
         deck.setSessionVolume(sessionId, vol, src);
+        recordStoryEvent('mixer-changed', src);
       },
       onToggleSessionMute: (sessionId) => {
         const src =
           inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
         deck.toggleSessionMute(sessionId, src);
         audio.playUiClick('button');
+        recordStoryEvent('mixer-changed', src);
       },
       onSetDeviceVolume: (deviceId, vol) => {
         const src =
           inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
         deck.setDeviceVolume(deviceId, vol, src);
+        recordStoryEvent('mixer-changed', src);
       },
       onToggleDeviceMute: (deviceId) => {
         const src =
           inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
         deck.toggleDeviceMute(deviceId, src);
         audio.playUiClick('button');
+        recordStoryEvent('mixer-changed', src);
       },
       onSelectBoard: (boardId) => {
         deck.selectBoard(boardId);
         audio.playUiClick('chime');
+        recordStoryEvent('board-swapped', boardId);
       },
       onSelectPlatform: (platform) => {
         deck.setHostPlatform(platform);
         audio.playUiClick('button');
+        recordStoryEvent('platform-switched', platform);
       },
       onTriggerBootloader: (action) => handleBootAction(action),
       onTogglePhonePairing: () => {
         phoneRenderer.setShowPairing(!phoneRenderer.getShowPairing());
         audio.playUiClick('button');
+        recordStoryEvent('phone-pairing-toggled');
       },
     },
   );
@@ -659,6 +749,9 @@ function bootstrap(): void {
         focusExhibit(exhibitId, true);
       },
       onStartTrack: (trackId) => startTrack(trackId),
+      onAskLibrarian: () => {
+        recordStoryEvent('librarian-asked');
+      },
     },
   );
 
@@ -679,12 +772,71 @@ function bootstrap(): void {
     },
   );
 
+  const storyOverlay = new StoryOverlay(storyRoot, STORY_MISSIONS, {
+    onStartCampaign: () => {
+      story.startCampaign();
+      audio.playUiClick('chime');
+    },
+    onRestartCampaign: () => {
+      story.restartCampaign();
+      audio.playUiClick('chime');
+    },
+    onEnterSandbox: () => {
+      story.enterSandbox();
+      hud.showToast('Sandbox Mode — explore freely or press [J] to return to the Story!');
+    },
+    onReturnToStory: () => {
+      story.returnToStory();
+    },
+    onAdvanceBeat: () => {
+      story.advanceBeat();
+      audio.playUiClick('encoder');
+    },
+    onPrevBeat: () => {
+      story.prevBeat();
+      audio.playUiClick('encoder');
+    },
+    onAnswerQuiz: (optionIndex) => {
+      const correct = story.answerQuiz(optionIndex);
+      audio.playUiClick(correct ? 'chime' : 'alert');
+    },
+    onNextMission: () => {
+      inspector.close();
+      story.nextMission();
+      audio.playUiClick('chime');
+    },
+    onJumpToMission: (index) => {
+      inspector.close();
+      story.jumpToMission(index);
+      audio.playUiClick('button');
+    },
+    onFlyToWaypoint: () => {
+      const m = story.getSnapshot().mission;
+      world.flyToPosition(m.cameraPos, m.cameraLookAt, 1.15);
+    },
+    onOpenLibrary: () => openLibrary(),
+  });
+
+  const computeDistanceToWaypoint = (snap: StorySnapshot): number | undefined => {
+    if (snap.mode !== 'story' || snap.allMissionsComplete) return undefined;
+    const p = world.getPlayerPosition();
+    const wp = snap.mission.waypointPosition;
+    return Math.hypot(p.x - wp.x, p.z - wp.z);
+  };
+
+  story.subscribe((snap) => {
+    stageMission(snap);
+    storyOverlay.render(snap, computeDistanceToWaypoint(snap));
+  });
+
   // ── Global Keyboard Shortcuts ─────────────────────────────────────────────
   window.addEventListener('keydown', (ev) => {
     if (isEditableTarget(ev.target)) return;
 
     if (ev.key === 'Escape') {
-      if (library.isOpen()) {
+      if (storyOverlay.isMissionLogOpen()) {
+        storyOverlay.closeMissionLog();
+      } else if (library.isOpen()) {
         library.close();
       } else if (inspector.isOpen()) {
         inspector.close();
@@ -695,9 +847,14 @@ function bootstrap(): void {
       return;
     }
 
-    if (library.isOpen()) return;
+    if (library.isOpen() || story.getSnapshot().mode === 'title') return;
 
     switch (ev.key.toLowerCase()) {
+      case 'j':
+        ev.preventDefault();
+        world.exitPointerLock();
+        storyOverlay.toggleMissionLog();
+        break;
       case '1':
         applyChapter(1, true);
         break;
@@ -719,8 +876,7 @@ function bootstrap(): void {
         break;
       case 'l':
         ev.preventDefault();
-        world.exitPointerLock();
-        library.open();
+        openLibrary();
         break;
       case 'm':
         toggleAudio();
@@ -729,7 +885,7 @@ function bootstrap(): void {
         if (nearExhibitId && currentChapter >= 2) {
           world.exitPointerLock();
           if (nearExhibitId === 'grand-library') {
-            library.open();
+            openLibrary();
           } else {
             focusExhibit(nearExhibitId, true);
           }
@@ -744,10 +900,13 @@ function bootstrap(): void {
   let prevTime = performance.now();
   let uiAccum = 0;
 
-  // Start serenely on Chapter 1 (The Desk)
   world.setChapter(1);
   moduleInspector.setVisible(false);
   harnessOverlay.setMode('studio');
+
+  const initialStorySnap = story.getSnapshot();
+  stageMission(initialStorySnap);
+  storyOverlay.render(initialStorySnap, computeDistanceToWaypoint(initialStorySnap));
 
   const initialSnap = deck.getSnapshot();
   tftRenderer.render(initialSnap, 0, false);
@@ -768,7 +927,7 @@ function bootstrap(): void {
       audio.syncFromSnapshot(snap);
     }
 
-    // Render live canvas textures at ~30fps cadence for crisp performance
+    // Render live canvas textures & HUD at ~30fps cadence
     uiAccum += dt;
     if (uiAccum >= 0.033) {
       uiAccum = 0;
@@ -778,6 +937,10 @@ function bootstrap(): void {
       hud.update(snap, currentMode, currentChapter);
       if (inspector.isOpen()) {
         inspector.updateLive(snap);
+      }
+      const sSnap = story.getSnapshot();
+      if (sSnap.mode === 'story' && !sSnap.allMissionsComplete) {
+        storyOverlay.render(sSnap, computeDistanceToWaypoint(sSnap));
       }
     }
 

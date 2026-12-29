@@ -9,6 +9,7 @@ import type {
   WorldMode,
 } from '../types.ts';
 import { PlayerController } from './PlayerController.ts';
+import { createStoryBeacon } from './StoryBeacon.ts';
 import { createArchitecturePavilions } from './exhibits/ArchitecturePavilions.ts';
 import { createComposableModuleStack } from './exhibits/ComposableModuleStack.ts';
 import { createDeskAndMacBook } from './exhibits/DeskAndMacBook.ts';
@@ -271,6 +272,7 @@ export class WorldEngine {
   private readonly pavilionsRig: ReturnType<typeof createArchitecturePavilions>;
   private readonly libraryRig: ReturnType<typeof createLibraryZone>;
   private readonly harnessFoundryRig: ReturnType<typeof createHarnessAndFoundry>;
+  private readonly storyBeacon: ReturnType<typeof createStoryBeacon>;
 
   private readonly bannersGroup: THREE.Group;
   private readonly banners: ZoneBanner[] = [];
@@ -476,6 +478,10 @@ export class WorldEngine {
     this.hoverBeacon.position.y = 0.12;
     this.hoverBeacon.visible = false;
     this.scene.add(this.hoverBeacon);
+
+    // 7b. Story Campaign 3D Waypoint Beacon & Breadcrumb Trail
+    this.storyBeacon = createStoryBeacon();
+    this.scene.add(this.storyBeacon.group);
 
     // 8. Ambient Floating Twilight Dust / Starfield Motes (subtle in Ch 2+)
     const moteCount = 260;
@@ -799,6 +805,18 @@ export class WorldEngine {
     this.harnessFoundryRig.triggerEffect(effect);
   }
 
+  public setStoryWaypoint(pos: Vec3Tuple | null, colorHex?: number): void {
+    this.storyBeacon.setTarget(pos, colorHex);
+  }
+
+  public flyToPosition(
+    pos: Vec3Tuple,
+    lookAt: Vec3Tuple,
+    durationSec = 1.25
+  ): void {
+    this.controller.flyTo(pos, lookAt, durationSec);
+  }
+
   public getPlayerPosition(): Vec3Tuple {
     return this.controller.getPosition();
   }
@@ -946,6 +964,8 @@ export class WorldEngine {
       this.starPoints.rotation.y = this.elapsed * 0.012;
     }
 
+    this.storyBeacon.update(safeDt, this.elapsed, playerPos);
+
     // 6. Render frame
     this.renderer.render(this.scene, this.camera);
   }
@@ -964,6 +984,7 @@ export class WorldEngine {
     this.pavilionsRig.dispose();
     this.libraryRig.dispose();
     this.harnessFoundryRig.dispose();
+    this.storyBeacon.dispose();
 
     for (const d of this.extraDisposables) {
       d.dispose();
