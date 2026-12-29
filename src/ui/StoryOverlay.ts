@@ -1,4 +1,11 @@
+import {
+  ACHIEVEMENT_CATEGORIES,
+  ACHIEVEMENTS,
+  type AchievementCategory,
+  type AchievementDef,
+} from '../data/achievements.ts';
 import type { StoryMission } from '../data/storyCampaign.ts';
+import type { AchievementSnapshot } from '../sim/achievementEngine.ts';
 import type { StorySnapshot } from '../sim/storyEngine.ts';
 
 export interface StoryOverlayCallbacks {
@@ -14,6 +21,8 @@ export interface StoryOverlayCallbacks {
   onFlyToWaypoint: () => void;
   onOpenLibrary: () => void;
 }
+
+type ModalTab = 'missions' | 'achievements';
 
 function escapeHtml(text: string): string {
   return text
@@ -70,13 +79,47 @@ function groupMissionsByAct(missions: StoryMission[]): ActGroup[] {
   return groups;
 }
 
+interface AchievementGroup {
+  category: AchievementCategory;
+  items: AchievementDef[];
+}
+
+function groupAchievementsByCategory(
+  achievements: AchievementDef[],
+): AchievementGroup[] {
+  const byCategory = new Map<AchievementCategory, AchievementDef[]>();
+  for (const cat of ACHIEVEMENT_CATEGORIES) {
+    byCategory.set(cat, []);
+  }
+  for (const ach of achievements) {
+    const list = byCategory.get(ach.category);
+    if (list) {
+      list.push(ach);
+    } else {
+      byCategory.set(ach.category, [ach]);
+    }
+  }
+  const groups: AchievementGroup[] = [];
+  for (const [category, items] of byCategory.entries()) {
+    if (items.length > 0) {
+      groups.push({ category, items });
+    }
+  }
+  return groups;
+}
+
 export class StoryOverlay {
   private readonly container: HTMLElement;
+  private readonly uiLayer: HTMLElement;
+  private readonly toastLayer: HTMLElement;
   private readonly missions: StoryMission[];
   private readonly actGroups: ActGroup[];
+  private readonly achievements: AchievementDef[];
+  private readonly achievementGroups: AchievementGroup[];
   private readonly callbacks: StoryOverlayCallbacks;
 
   private missionLogOpen = false;
+  private modalTab: ModalTab = 'missions';
   private dialogueCollapsed = false;
   private lastSig = '';
   private lastDistanceText = '';
@@ -84,16 +127,39 @@ export class StoryOverlay {
   private lastSnapshot: StorySnapshot | null = null;
   private lastDistanceMeters: number | undefined = undefined;
   private distanceEl: HTMLElement | null = null;
+  private achievementSnap: AchievementSnapshot;
+
+  private readonly toastQueue: AchievementDef[] = [];
+  private toastActive = false;
+  private toastHideTimer: number | null = null;
+  private toastRemoveTimer: number | null = null;
 
   constructor(
     container: HTMLElement,
     missions: StoryMission[],
     callbacks: StoryOverlayCallbacks,
+    achievements: AchievementDef[] = ACHIEVEMENTS,
   ) {
     this.container = container;
     this.missions = missions;
     this.actGroups = groupMissionsByAct(missions);
+    this.achievements = achievements;
+    this.achievementGroups = groupAchievementsByCategory(achievements);
     this.callbacks = callbacks;
+    this.achievementSnap = {
+      unlockedIds: [],
+      totalCount: achievements.length,
+      unlockedCount: 0,
+      recentUnlock: null,
+    };
+
+    this.container.innerHTML = '';
+    this.uiLayer = document.createElement('div');
+    this.uiLayer.className = 'story-ui-layer';
+    this.toastLayer = document.createElement('div');
+    this.toastLayer.className = 'story-toast-layer';
+    this.container.appendChild(this.uiLayer);
+    this.container.appendChild(this.toastLayer);
 
     this.container.addEventListener('click', this.handleClick);
   }
@@ -114,7 +180,10 @@ export class StoryOverlay {
       snap.missionComplete ? '1' : '0',
       snap.allMissionsComplete ? '1' : '0',
       this.missionLogOpen ? '1' : '0',
+      this.modalTab,
       this.dialogueCollapsed ? '1' : '0',
+      this.achievementSnap.unlockedCount,
+      this.achievementSnap.unlockedIds.join(','),
     ].join('|');
 
     if (sig !== this.lastSig) {
@@ -127,8 +196,33 @@ export class StoryOverlay {
     this.updateDistanceInPlace(distanceMeters);
   }
 
+  public updateAchievements(achSnap: AchievementSnapshot): void {
+    this.achievementSnap = achSnap;
+    if (this.lastSnapshot) {
+      this.render(this.lastSnapshot, this.lastDistanceMeters);
+    }
+  }
+
+  public showAchievementToast(ach: AchievementDef): void {
+    this.toastQueue.push(ach);
+    this.pumpToastQueue();
+  }
+
   public toggleMissionLog(): void {
-    this.missionLogOpen = !this.missionLogOpen;
+    if (this.missionLogOpen) {
+      this.missionLogOpen = false;
+    } else {
+      this.modalTab = 'missions';
+      this.missionLogOpen = true;
+    }
+    if (this.lastSnapshot) {
+      this.render(this.lastSnapshot, this.lastDistanceMeters);
+    }
+  }
+
+  public openAchievementsModal(): void {
+    this.modalTab = 'achievements';
+    this.missionLogOpen = true;
     if (this.lastSnapshot) {
       this.render(this.lastSnapshot, this.lastDistanceMeters);
     }
@@ -146,6 +240,57 @@ export class StoryOverlay {
     }
   }
 
+  private pumpToastQueue(): void {
+    if (this.toastActive) return;
+    const nextAch = this.toastQueue.shift();
+    if (!nextAch) return;
+
+    this.toastActive = true;
+    if (this.toastHideTimer !== null) {
+      window.clearTimeout(this.toastHideTimer);
+      this.toastHideTimer = null;
+    }
+    if (this.toastRemoveTimer !== null) {
+      window.clearTimeout(this.toastRemoveTimer);
+      this.toastRemoveTimer = null;
+    }
+
+    this.toastLayer.innerHTML = `
+      <button
+        type="button"
+        class="story-ach-toast"
+        data-story-action="open-achievements"
+        aria-live="polite"
+        title="Click to inspect all achievements"
+      >
+        <div class="story-ach-toast-icon" aria-hidden="true">${escapeHtml(nextAch.icon)}</div>
+        <div class="story-ach-toast-body">
+          <div class="story-ach-toast-eyebrow">
+            <span>🏆 ACHIEVEMENT UNLOCKED</span>
+            <span class="story-ach-toast-cat">${escapeHtml(nextAch.category)}</span>
+          </div>
+          <div class="story-ach-toast-title">${escapeHtml(nextAch.title)}</div>
+          <div class="story-ach-toast-desc">${escapeHtml(nextAch.description)}</div>
+        </div>
+        <div class="story-ach-toast-bar" aria-hidden="true"></div>
+      </button>
+    `;
+
+    this.toastHideTimer = window.setTimeout(() => {
+      const toastEl = this.toastLayer.querySelector<HTMLElement>('.story-ach-toast');
+      if (toastEl) {
+        toastEl.classList.add('leaving');
+      }
+      this.toastRemoveTimer = window.setTimeout(() => {
+        this.toastLayer.innerHTML = '';
+        this.toastActive = false;
+        this.toastHideTimer = null;
+        this.toastRemoveTimer = null;
+        this.pumpToastQueue();
+      }, 320);
+    }, 4200);
+  }
+
   private readonly handleClick = (event: MouseEvent): void => {
     const rawTarget = event.target as HTMLElement | null;
     if (!rawTarget) return;
@@ -153,6 +298,18 @@ export class StoryOverlay {
     // Backdrop click closes Mission Log modal
     if (rawTarget.dataset.storyBackdrop === 'mission-log') {
       this.closeMissionLog();
+      return;
+    }
+
+    const tabBtn = rawTarget.closest<HTMLElement>('[data-story-tab]');
+    if (tabBtn) {
+      const nextTab = tabBtn.dataset.storyTab;
+      if (nextTab === 'missions' || nextTab === 'achievements') {
+        this.modalTab = nextTab;
+        if (this.lastSnapshot) {
+          this.render(this.lastSnapshot, this.lastDistanceMeters);
+        }
+      }
       return;
     }
 
@@ -201,7 +358,6 @@ export class StoryOverlay {
         this.callbacks.onAdvanceBeat();
         break;
       case 'next-mission':
-      case 'skip-step':
         this.callbacks.onNextMission();
         break;
       case 'fly-to-waypoint':
@@ -213,6 +369,9 @@ export class StoryOverlay {
         break;
       case 'toggle-mission-log':
         this.toggleMissionLog();
+        break;
+      case 'open-achievements':
+        this.openAchievementsModal();
         break;
       case 'close-mission-log':
         this.closeMissionLog();
@@ -246,8 +405,8 @@ export class StoryOverlay {
       parts.push(this.renderMissionLogModal(snap));
     }
 
-    this.container.innerHTML = parts.join('');
-    this.distanceEl = this.container.querySelector<HTMLElement>('[data-story-distance]');
+    this.uiLayer.innerHTML = parts.join('');
+    this.distanceEl = this.uiLayer.querySelector<HTMLElement>('[data-story-distance]');
 
     const distInfo = formatDistanceLabel(distanceMeters);
     this.lastDistanceText = distInfo.text;
@@ -274,6 +433,22 @@ export class StoryOverlay {
       this.distanceEl.classList.toggle('at-target', info.atTarget);
       this.lastDistanceAtTarget = info.atTarget;
     }
+  }
+
+  private renderTrophyPill(): string {
+    const unlocked = this.achievementSnap.unlockedCount;
+    const total = this.achievementSnap.totalCount || this.achievements.length;
+    return `
+      <button
+        type="button"
+        class="story-trophy-pill ${unlocked > 0 ? 'has-unlocks' : ''}"
+        data-story-action="open-achievements"
+        title="Open Achievements (${unlocked} / ${total})"
+      >
+        <span class="story-trophy-icon" aria-hidden="true">🏆</span>
+        <span class="mono">${unlocked} / ${total}</span>
+      </button>
+    `;
   }
 
   private renderTitleScreen(): string {
@@ -311,7 +486,7 @@ export class StoryOverlay {
             <span class="story-legend-sep">·</span>
             <span><span class="kbd-chip">Esc</span> Release Cursor</span>
             <span class="story-legend-sep">·</span>
-            <span><span class="kbd-chip">J</span> Mission Log</span>
+            <span><span class="kbd-chip">J</span> Mission Log &amp; Achievements</span>
           </div>
         </div>
       </div>
@@ -328,6 +503,7 @@ export class StoryOverlay {
         <button type="button" class="story-mini-btn story-mini-accent" data-story-action="return-to-story">
           Resume Story (${done}/${total})
         </button>
+        ${this.renderTrophyPill()}
         <button type="button" class="story-mini-btn" data-story-action="toggle-mission-log" title="Open Mission Roadmap (J)">
           <span class="kbd-chip">J</span> Map
         </button>
@@ -366,11 +542,14 @@ export class StoryOverlay {
           <span class="story-tracker-eyebrow">
             ACT ${escapeHtml(actToRoman(mission.actNumber))} · MISSION ${mission.number}/${totalMissions}
           </span>
-          <span
-            class="story-distance-pill ${distInfo.atTarget ? 'at-target' : ''}"
-            data-story-distance
-            ${distInfo.visible ? '' : 'hidden'}
-          >${escapeHtml(distInfo.text)}</span>
+          <div class="story-tracker-top-right">
+            ${this.renderTrophyPill()}
+            <span
+              class="story-distance-pill ${distInfo.atTarget ? 'at-target' : ''}"
+              data-story-distance
+              ${distInfo.visible ? '' : 'hidden'}
+            >${escapeHtml(distInfo.text)}</span>
+          </div>
         </div>
 
         <div class="story-tracker-header">
@@ -466,12 +645,30 @@ export class StoryOverlay {
             <div class="story-complete-title">✓ Mission Complete!</div>
             <div class="story-complete-takeaway">${escapeHtml(mission.takeaway)}</div>
           </div>
-          <button type="button" class="story-btn story-btn-emerald" data-story-action="next-mission">
-            ${isFinalMission ? 'Finish & Graduate →' : `Continue → Mission ${mission.number + 1}`}
-          </button>
         </div>
       `
       : '';
+
+    // Single continuous primary right-hand button:
+    // - Advances through beats with "Next ›"
+    // - On final beat advances to next mission ("Next Mission →" / "Finish Onboarding →")
+    // - Glows emerald ("Mission Complete · Next →") when objectives are complete
+    let primaryAction: 'next-beat' | 'next-mission' = 'next-beat';
+    let primaryLabel = 'Next ›';
+    let primaryClass = 'story-nav-btn story-nav-primary';
+
+    if (isLastBeat) {
+      primaryAction = 'next-mission';
+      if (snap.missionComplete) {
+        primaryLabel = isFinalMission
+          ? 'Mission Complete · Finish →'
+          : 'Mission Complete · Next →';
+        primaryClass = 'story-nav-btn story-nav-emerald';
+      } else {
+        primaryLabel = isFinalMission ? 'Finish Onboarding →' : 'Next Mission →';
+        primaryClass = 'story-nav-btn story-nav-primary';
+      }
+    }
 
     return `
       <section class="story-dialogue" aria-label="Aria Story Dialogue">
@@ -517,19 +714,18 @@ export class StoryOverlay {
             >‹ Back</button>
             <button
               type="button"
-              class="story-nav-btn story-nav-next"
-              data-story-action="next-beat"
-              ${isLastBeat ? 'disabled' : ''}
-            >Next ›</button>
+              class="story-mini-btn"
+              data-story-action="enter-sandbox"
+              title="Switch to free-roam sandbox mode"
+            >Sandbox</button>
           </div>
 
           <div class="story-footer-right">
-            <button type="button" class="story-link-btn" data-story-action="skip-step" title="Advance to the next mission">
-              Skip Step ›
-            </button>
-            <button type="button" class="story-mini-btn" data-story-action="enter-sandbox" title="Switch to free-roam sandbox mode">
-              Sandbox
-            </button>
+            <button
+              type="button"
+              class="${primaryClass}"
+              data-story-action="${primaryAction}"
+            >${primaryLabel}</button>
           </div>
         </div>
       </section>
@@ -600,6 +796,8 @@ export class StoryOverlay {
       snap.elapsedMinutes > 0
         ? `Completed in ~${Math.max(1, Math.round(snap.elapsedMinutes))} min`
         : 'All 5 Acts Mastered';
+    const achUnlocked = this.achievementSnap.unlockedCount;
+    const achTotal = this.achievementSnap.totalCount || this.achievements.length;
 
     const actsHtml = this.actGroups
       .map(
@@ -620,7 +818,7 @@ export class StoryOverlay {
         <div class="story-grad-card">
           <div class="story-grad-crest" aria-hidden="true">★</div>
           <div class="story-grad-eyebrow">
-            ONBOARDING COMPLETE · ${totalMissions}/${totalMissions} MISSIONS · ${escapeHtml(elapsedText)}
+            ONBOARDING COMPLETE · ${totalMissions}/${totalMissions} MISSIONS · 🏆 ${achUnlocked}/${achTotal} ACHIEVEMENTS · ${escapeHtml(elapsedText)}
           </div>
           <h2 class="story-grad-title">VMX Deck Systems Architect</h2>
           <p class="story-grad-sub">
@@ -637,6 +835,9 @@ export class StoryOverlay {
             <button type="button" class="story-btn story-btn-primary" data-story-action="enter-sandbox">
               Enter Free-Roam Sandbox
             </button>
+            <button type="button" class="story-btn story-btn-glass" data-story-action="open-achievements">
+              🏆 Achievements (${achUnlocked}/${achTotal})
+            </button>
             <button type="button" class="story-btn story-btn-glass" data-story-action="open-library">
               Browse Aria's Library <span class="kbd-chip">L</span>
             </button>
@@ -649,9 +850,8 @@ export class StoryOverlay {
     `;
   }
 
-  private renderMissionLogModal(snap: StorySnapshot): string {
+  private renderMissionsTabContent(snap: StorySnapshot): string {
     const completedSet = new Set(snap.completedMissions);
-    const totalMissions = snap.totalMissions || this.missions.length;
 
     const actsHtml = this.actGroups
       .map((group) => {
@@ -659,7 +859,10 @@ export class StoryOverlay {
         const rowsHtml = group.items
           .map(({ mission, index }) => {
             const isDone = completedSet.has(index);
-            const isCurrent = snap.mode === 'story' && snap.missionIndex === index && !snap.allMissionsComplete;
+            const isCurrent =
+              snap.mode === 'story' &&
+              snap.missionIndex === index &&
+              !snap.allMissionsComplete;
             const statusClass = isCurrent ? 'current' : isDone ? 'done' : '';
             const numLabel = String(mission.number).padStart(2, '0');
             return `
@@ -701,10 +904,94 @@ export class StoryOverlay {
       })
       .join('');
 
+    return `<div class="story-log-grid">${actsHtml}</div>`;
+  }
+
+  private renderAchievementsTabContent(): string {
+    const unlockedSet = new Set(this.achievementSnap.unlockedIds);
+    const unlockedCount = this.achievementSnap.unlockedCount;
+    const totalCount = this.achievementSnap.totalCount || this.achievements.length;
+    const pct = totalCount > 0 ? Math.min(100, Math.round((unlockedCount / totalCount) * 100)) : 0;
+
+    const categoriesHtml = this.achievementGroups
+      .map((group) => {
+        const catUnlocked = group.items.filter((a) => unlockedSet.has(a.id)).length;
+        const cardsHtml = group.items
+          .map((ach) => {
+            const isUnlocked = unlockedSet.has(ach.id);
+            return `
+              <div class="story-ach-card ${isUnlocked ? 'unlocked' : 'locked'}">
+                <div class="story-ach-icon" aria-hidden="true">${escapeHtml(ach.icon)}</div>
+                <div class="story-ach-info">
+                  <div class="story-ach-head">
+                    <span class="story-ach-title">${escapeHtml(ach.title)}</span>
+                    ${
+                      isUnlocked
+                        ? '<span class="story-ach-badge unlocked">✓ UNLOCKED</span>'
+                        : '<span class="story-ach-badge locked">LOCKED</span>'
+                    }
+                  </div>
+                  <p class="story-ach-desc">${escapeHtml(ach.description)}</p>
+                  ${
+                    isUnlocked
+                      ? ''
+                      : `<div class="story-ach-hint"><strong>Hint:</strong> ${escapeHtml(ach.hint)}</div>`
+                  }
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <div class="story-ach-category">
+            <div class="story-ach-cat-head">
+              <span class="story-ach-cat-title">${escapeHtml(group.category)}</span>
+              <span class="story-ach-cat-count mono">${catUnlocked} / ${group.items.length}</span>
+            </div>
+            <div class="story-ach-grid">
+              ${cardsHtml}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="story-ach-summary">
+        <div class="story-ach-summary-row">
+          <span class="story-ach-summary-label">🏆 Interactive Touch-Point Mastery</span>
+          <span class="story-ach-summary-val mono">${unlockedCount} / ${totalCount} (${pct}%)</span>
+        </div>
+        <div class="story-ach-progress-track">
+          <div class="story-ach-progress-fill" style="width:${pct}%"></div>
+        </div>
+      </div>
+      <div class="story-ach-categories">
+        ${categoriesHtml}
+      </div>
+    `;
+  }
+
+  private renderMissionLogModal(snap: StorySnapshot): string {
+    const totalMissions = snap.totalMissions || this.missions.length;
+    const achUnlocked = this.achievementSnap.unlockedCount;
+    const achTotal = this.achievementSnap.totalCount || this.achievements.length;
+
     const modeButtonHtml =
       snap.mode === 'sandbox'
         ? `<button type="button" class="story-btn story-btn-primary story-btn-sm" data-story-action="return-to-story">Resume Story Mode</button>`
         : `<button type="button" class="story-btn story-btn-glass story-btn-sm" data-story-action="enter-sandbox">Switch to Sandbox</button>`;
+
+    const heading =
+      this.modalTab === 'achievements'
+        ? 'Achievements & Interactive Challenges'
+        : '5-Act Onboarding Roadmap';
+
+    const bodyHtml =
+      this.modalTab === 'achievements'
+        ? this.renderAchievementsTabContent()
+        : this.renderMissionsTabContent(snap);
 
     return `
       <div
@@ -712,15 +999,15 @@ export class StoryOverlay {
         data-story-backdrop="mission-log"
         role="dialog"
         aria-modal="true"
-        aria-label="5-Act Onboarding Mission Log"
+        aria-label="Mission Map and Achievements"
       >
         <div class="story-log-modal">
           <div class="story-log-header">
             <div>
               <div class="story-log-eyebrow">
-                VMX DECK: DAY ONE · ${snap.completedMissions.length} / ${totalMissions} MISSIONS COMPLETE
+                VMX DECK: DAY ONE · ${snap.completedMissions.length} / ${totalMissions} MISSIONS · 🏆 ${achUnlocked} / ${achTotal} ACHIEVEMENTS
               </div>
-              <h2 class="story-log-heading">5-Act Onboarding Roadmap</h2>
+              <h2 class="story-log-heading">${heading}</h2>
             </div>
             <button
               type="button"
@@ -730,10 +1017,29 @@ export class StoryOverlay {
             >×</button>
           </div>
 
+          <div class="story-modal-tabs" role="tablist" aria-label="Mission Log Sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${this.modalTab === 'missions' ? 'true' : 'false'}"
+              class="story-modal-tab ${this.modalTab === 'missions' ? 'active' : ''}"
+              data-story-tab="missions"
+            >
+              5-Act Mission Map (${totalMissions})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${this.modalTab === 'achievements' ? 'true' : 'false'}"
+              class="story-modal-tab ${this.modalTab === 'achievements' ? 'active' : ''}"
+              data-story-tab="achievements"
+            >
+              🏆 Achievements (${achUnlocked} / ${achTotal})
+            </button>
+          </div>
+
           <div class="story-log-scroll">
-            <div class="story-log-grid">
-              ${actsHtml}
-            </div>
+            ${bodyHtml}
           </div>
 
           <div class="story-log-footer">

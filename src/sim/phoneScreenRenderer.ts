@@ -1,7 +1,121 @@
 import type { VirtualDeckSnapshot } from '../types';
 
+export interface ScreenHitAction {
+  kind:
+    | 'device-slider'
+    | 'device-mute'
+    | 'session-slider'
+    | 'session-mute'
+    | 'toggle-pairing'
+    | 'none';
+  targetId?: string;
+  value?: number; // 0..maxVolume if clicked on slider
+  label: string;
+}
+
 const PHONE_WIDTH = 390;
 const PHONE_HEIGHT = 780;
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+export function hitTestPhoneScreen(
+  u: number,
+  v: number,
+  snap: VirtualDeckSnapshot,
+  showingPairing: boolean,
+): ScreenHitAction {
+  if (u < 0 || u > 1 || v < 0 || v > 1) {
+    return { kind: 'none', label: '' };
+  }
+
+  const px = u * PHONE_WIDTH;
+  const py = (1 - v) * PHONE_HEIGHT;
+
+  // 1. Sticky header right-side pill (y: 76..128, right half)
+  if (py >= 76 && py <= 128 && px >= 208 && px <= 382) {
+    return {
+      kind: 'toggle-pairing',
+      label: showingPairing
+        ? 'Click · Back to Web Mixer'
+        : 'Click · Preview 6-Digit Pairing',
+    };
+  }
+
+  // 2. Pairing card view (cx: 16..374, cy: 152..568)
+  if (showingPairing) {
+    if (px >= 16 && px <= 374 && py >= 152 && py <= 568) {
+      return {
+        kind: 'toggle-pairing',
+        label: 'Click · Toggle Pairing View',
+      };
+    }
+    return { kind: 'none', label: '' };
+  }
+
+  // 3. Live Web Mixer device card rows (cardX=12, cardY=140, cardW=366)
+  const cardX = 12;
+  const cardY = 140;
+  const cardW = PHONE_WIDTH - 24;
+  const deviceHeaderH = 38;
+  const rowH = 87;
+  const padX = 14;
+  const muteW = 70;
+  const colGap = 12;
+  const sliderX0 = cardX + padX; // 26
+  const sliderW = cardW - padX * 2 - muteW - colGap; // 256
+
+  if (px < cardX || px > cardX + cardW) {
+    return { kind: 'none', label: '' };
+  }
+
+  const dev = snap.devices.find((d) => d.isDefault) ?? snap.devices[0];
+  const masterY0 = cardY + deviceHeaderH; // 178
+
+  if (dev && py >= masterY0 && py < masterY0 + rowH) {
+    if (px >= 285) {
+      return {
+        kind: 'device-mute',
+        targetId: dev.id,
+        label: 'Click · Toggle Mute · Scroll · Adjust Volume',
+      };
+    }
+    const val = clamp((px - sliderX0) / sliderW, 0, 1) * snap.maxVolume;
+    const pct = Math.round(dev.volume * 100);
+    return {
+      kind: 'device-slider',
+      targetId: dev.id,
+      value: val,
+      label: `Scroll / Click · Master (${pct}%)`,
+    };
+  }
+
+  const sessions = snap.sessions.slice(0, 5);
+  for (let idx = 0; idx < sessions.length; idx++) {
+    const sess = sessions[idx];
+    const ry = masterY0 + (idx + 1) * rowH;
+    if (py >= ry && py < ry + rowH) {
+      if (px >= 285) {
+        return {
+          kind: 'session-mute',
+          targetId: sess.id,
+          label: 'Click · Toggle Mute · Scroll · Adjust Volume',
+        };
+      }
+      const val = clamp((px - sliderX0) / sliderW, 0, 1) * snap.maxVolume;
+      const pct = Math.round(sess.volume * 100);
+      return {
+        kind: 'session-slider',
+        targetId: sess.id,
+        value: val,
+        label: `Scroll / Click · ${sess.name} (${pct}%)`,
+      };
+    }
+  }
+
+  return { kind: 'none', label: '' };
+}
 
 // Exact palette from D:\dev\vmx-deck\src\web_client\page\style.css (dark mode)
 const COL = {
@@ -169,27 +283,32 @@ export class PhoneScreenRenderer {
     ctx.font = '700 19px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.fillText('VMX Deck', 16, hy + hh / 2);
 
-    // Status pill (.link)
+    // Status pill (.link) with subtle click-to-pair discoverability hint
     const isReady = snap.linkState === 'READY';
     const label = this.showPairing
-      ? 'Pairing…'
+      ? 'Pairing ⇄ Mixer'
       : isReady
-        ? 'Connected'
-        : 'Disconnected';
+        ? 'Connected ⇄ Pair'
+        : 'Offline ⇄ Pair';
     const pillBg = this.showPairing
-      ? 'rgba(79, 140, 255, 0.20)'
+      ? 'rgba(79, 140, 255, 0.22)'
       : isReady
         ? 'rgba(34, 165, 89, 0.22)'
         : 'rgba(217, 58, 58, 0.20)';
+    const pillStroke = this.showPairing
+      ? 'rgba(79, 140, 255, 0.45)'
+      : isReady
+        ? 'rgba(34, 165, 89, 0.42)'
+        : 'rgba(217, 58, 58, 0.42)';
     const pillFg = this.showPairing
       ? COL.accent
       : isReady
         ? COL.meter
         : COL.danger;
 
-    ctx.font = '600 12.5px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
     const textW = ctx.measureText(label).width;
-    const pillW = Math.max(82, Math.ceil(textW + 24));
+    const pillW = Math.max(108, Math.ceil(textW + 22));
     const pillH = 26;
     const pillX = PHONE_WIDTH - 16 - pillW;
     const pillY = hy + (hh - pillH) / 2;
@@ -197,6 +316,9 @@ export class PhoneScreenRenderer {
     drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 13);
     ctx.fillStyle = pillBg;
     ctx.fill();
+    ctx.strokeStyle = pillStroke;
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
     ctx.fillStyle = pillFg;
     ctx.textAlign = 'center';

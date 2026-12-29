@@ -1,7 +1,234 @@
 import type { BoardId, VirtualDeckSnapshot, WorldMode } from '../types';
+import type { ScreenHitAction } from './phoneScreenRenderer.ts';
 
 const MAC_WIDTH = 1280;
 const MAC_HEIGHT = 800;
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+export function hitTestLaptopScreen(
+  u: number,
+  v: number,
+  snap: VirtualDeckSnapshot,
+  mode: WorldMode,
+): ScreenHitAction {
+  if (mode !== 'studio' || u < 0 || u > 1 || v < 0 || v > 1) {
+    return { kind: 'none', label: '' };
+  }
+
+  const px = u * MAC_WIDTH;
+  const py = (1 - v) * MAC_HEIGHT;
+  const dev = snap.devices.find((d) => d.isDefault) ?? snap.devices[0];
+  const sessions = snap.sessions.slice(0, 5);
+
+  if (snap.hostPlatform === 'Windows') {
+    // WinUI 3 FlyoutWindow.xaml: x=824, y=38, w=434, h=696, pad=18
+    const x = 824;
+    const y = 38;
+    const w = 434;
+    const h = 696;
+    const pad = 18;
+    const rx = x + pad; // 842
+    const rw = w - pad * 2; // 398
+    const sx = rx + 36; // 878
+    const sw = rw - 38; // 360
+
+    // Bottom Fluent HyperlinkButton: "Add Device…" at x+pad+82=924, footY=y+h-30=704
+    const footY = y + h - 30;
+    if (px >= rx + 74 && px <= rx + 180 && py >= footY - 18 && py <= footY + 20) {
+      return {
+        kind: 'toggle-pairing',
+        label: 'Click · Add Device… (Toggle Phone Pairing)',
+      };
+    }
+
+    if (px >= rx && px <= rx + rw) {
+      // MasterRow (y+58 = 96, height ~72)
+      const masterY = y + 58;
+      if (dev && py >= masterY - 2 && py < masterY + 72) {
+        if (px < sx) {
+          return {
+            kind: 'device-mute',
+            targetId: dev.id,
+            label: 'Click · Toggle Mute · Scroll · Adjust Volume',
+          };
+        }
+        const val = clamp((px - sx) / sw, 0, 1) * snap.maxVolume;
+        const pct = Math.round(dev.volume * 100);
+        return {
+          kind: 'device-slider',
+          targetId: dev.id,
+          value: val,
+          label: `Scroll / Click · Master Volume (${pct}%)`,
+        };
+      }
+
+      // 5 AppRows (y+134 + idx*72)
+      for (let idx = 0; idx < sessions.length; idx++) {
+        const sess = sessions[idx];
+        const ry = y + 134 + idx * 72;
+        if (py >= ry && py < ry + 72) {
+          if (px < sx) {
+            return {
+              kind: 'session-mute',
+              targetId: sess.id,
+              label: 'Click · Toggle Mute · Scroll · Adjust Volume',
+            };
+          }
+          const val = clamp((px - sx) / sw, 0, 1) * snap.maxVolume;
+          const pct = Math.round(sess.volume * 100);
+          return {
+            kind: 'session-slider',
+            targetId: sess.id,
+            value: val,
+            label: `Scroll / Click · ${sess.name} (${pct}%)`,
+          };
+        }
+      }
+    }
+    return { kind: 'none', label: '' };
+  }
+
+  if (snap.hostPlatform === 'Linux') {
+    // Desktop Browser Web Mixer card: bx=754, by=56, bw=492, bh=708
+    const bx = 754;
+    const by = 56;
+    const bw = 492;
+
+    // Header "Connected" pill (bx+bw-110..bx+bw-20, by+60..by+84)
+    if (px >= bx + bw - 116 && px <= bx + bw - 14 && py >= by + 56 && py <= by + 88) {
+      return {
+        kind: 'toggle-pairing',
+        label: 'Click · Toggle Phone Pairing Preview',
+      };
+    }
+
+    const cardLeft = bx + 16; // 770
+    const cardRight = bx + bw - 16; // 1230
+    const sx = bx + 32; // 786
+    const sw = bw - 144; // 348
+    const muteSplitX = bx + bw - 104; // 1142 (button starts at 1150)
+
+    if (px >= cardLeft && px <= cardRight) {
+      // Master row (i=0 -> ry=by+148=204, row height=86)
+      const masterY = by + 148;
+      if (dev && py >= masterY && py < masterY + 86) {
+        if (px >= muteSplitX) {
+          return {
+            kind: 'device-mute',
+            targetId: dev.id,
+            label: 'Click · Toggle Mute · Scroll · Adjust Volume',
+          };
+        }
+        const val = clamp((px - sx) / sw, 0, 1) * snap.maxVolume;
+        const pct = Math.round(dev.volume * 100);
+        return {
+          kind: 'device-slider',
+          targetId: dev.id,
+          value: val,
+          label: `Scroll / Click · Master (${pct}%)`,
+        };
+      }
+
+      // 5 App channels (i=1..5 -> ry=by+148 + (idx+1)*86)
+      for (let idx = 0; idx < sessions.length; idx++) {
+        const sess = sessions[idx];
+        const ry = by + 148 + (idx + 1) * 86;
+        if (py >= ry && py < ry + 86) {
+          if (px >= muteSplitX) {
+            return {
+              kind: 'session-mute',
+              targetId: sess.id,
+              label: 'Click · Toggle Mute · Scroll · Adjust Volume',
+            };
+          }
+          const val = clamp((px - sx) / sw, 0, 1) * snap.maxVolume;
+          const pct = Math.round(sess.volume * 100);
+          return {
+            kind: 'session-slider',
+            targetId: sess.id,
+            value: val,
+            label: `Scroll / Click · ${sess.name} (${pct}%)`,
+          };
+        }
+      }
+    }
+    return { kind: 'none', label: '' };
+  }
+
+  // macOS MixerPanel.swift Popover: x=834, y=42, w=418, h=720, pad=16
+  const x = 834;
+  const y = 42;
+  const w = 418;
+  const pad = 16;
+  const rx = x + pad; // 850
+  const rw = w - pad * 2; // 386
+  const sx = rx + 32; // 882
+  const sw = rw - 34; // 352
+
+  // "Add Device…" menu row (menuDivY = y+596 = 638, i=1 -> my = 638+24+32 = 694)
+  const addDeviceCenterY = y + 596 + 24 + 32;
+  if (
+    px >= x + 8 &&
+    px <= x + w - 8 &&
+    py >= addDeviceCenterY - 16 &&
+    py <= addDeviceCenterY + 16
+  ) {
+    return {
+      kind: 'toggle-pairing',
+      label: 'Click · Add Device… (Toggle Phone Pairing)',
+    };
+  }
+
+  if (px >= rx && px <= rx + rw) {
+    // Master DeviceRow (y+54 = 96, divider at y+124 = 166)
+    const masterY = y + 54;
+    if (dev && py >= masterY - 2 && py < y + 124) {
+      if (px < sx) {
+        return {
+          kind: 'device-mute',
+          targetId: dev.id,
+          label: 'Click · Toggle Mute · Scroll · Adjust Volume',
+        };
+      }
+      const val = clamp((px - sx) / sw, 0, 1) * snap.maxVolume;
+      const pct = Math.round(dev.volume * 100);
+      return {
+        kind: 'device-slider',
+        targetId: dev.id,
+        value: val,
+        label: `Scroll / Click · Master Output (${pct}%)`,
+      };
+    }
+
+    // 5 SessionRow items (y+136 + idx*72)
+    for (let idx = 0; idx < sessions.length; idx++) {
+      const sess = sessions[idx];
+      const ry = y + 136 + idx * 72;
+      if (py >= ry && py < ry + 72) {
+        if (px < sx) {
+          return {
+            kind: 'session-mute',
+            targetId: sess.id,
+            label: 'Click · Toggle Mute · Scroll · Adjust Volume',
+          };
+        }
+        const val = clamp((px - sx) / sw, 0, 1) * snap.maxVolume;
+        const pct = Math.round(sess.volume * 100);
+        return {
+          kind: 'session-slider',
+          targetId: sess.id,
+          value: val,
+          label: `Scroll / Click · ${sess.name} (${pct}%)`,
+        };
+      }
+    }
+  }
+
+  return { kind: 'none', label: '' };
+}
 
 const BOARD_LABELS: Record<BoardId, { name: string; shortName: string; mcu: string; isa: string; port: string }> = {
   stm32f411ce_blackpill: { name: 'STM32F411CE BlackPill', shortName: 'Black Pill F411', mcu: 'STM32F411', isa: 'Cortex-M4F', port: 'COM4' },

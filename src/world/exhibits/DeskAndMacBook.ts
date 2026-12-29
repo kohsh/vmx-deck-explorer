@@ -1726,6 +1726,7 @@ export function createDeskAndMacBook(
   // Live 16:10 Liquid Retina XDR Screen (`macCanvas`)
   const macScreen = new THREE.Mesh(track(new THREE.PlaneGeometry(10.14, 6.3375)), liveScreenMat);
   macScreen.position.set(0, 3.55, 0.013);
+  macScreen.userData.interactiveScreen = 'laptop';
   macLidPivot.add(macScreen);
 
   // Authentic macOS Camera Notch (flat top, rounded bottom corners dipping into screen)
@@ -2059,6 +2060,7 @@ export function createDeskAndMacBook(
   // Live 16:10 InfinityEdge Screen (`macCanvas`) with razor-thin symmetrical borders on all 4 sides
   const dellScreen = new THREE.Mesh(track(new THREE.PlaneGeometry(10.22, 6.3875)), liveScreenMat);
   dellScreen.position.set(0, 3.55, 0.013);
+  dellScreen.userData.interactiveScreen = 'laptop';
   dellLidPivot.add(dellScreen);
 
   // Tiny 2mm recessed webcam dot + Windows Hello IR pips tucked into ultra-thin top bezel (NO NOTCH!)
@@ -2291,6 +2293,7 @@ export function createDeskAndMacBook(
     track(new THREE.MeshBasicMaterial({ map: phoneTexture }))
   );
   phoneScreen.position.z = 0.028;
+  phoneScreen.userData.interactiveScreen = 'phone';
   phonePivot.add(phoneScreen);
 
   // Subtle top Dynamic Island pill

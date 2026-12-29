@@ -1,4 +1,5 @@
 import './styles/main.css';
+import { ACHIEVEMENTS, type AchievementDef } from './data/achievements.ts';
 import {
   COMPOSABLE_MODULE_MAP,
   COMPOSABLE_MODULES,
@@ -14,10 +15,17 @@ import {
   LEARNING_TRACKS,
 } from './data/knowledgeGraph.ts';
 import { STORY_MISSIONS, type StoryEventType } from './data/storyCampaign.ts';
+import { AchievementEngine } from './sim/achievementEngine.ts';
 import { StudioAudioEngine } from './sim/audioEngine.ts';
 import { LibrarianEngine } from './sim/librarian.ts';
-import { MacScreenRenderer } from './sim/macScreenRenderer.ts';
-import { PhoneScreenRenderer } from './sim/phoneScreenRenderer.ts';
+import {
+  hitTestLaptopScreen,
+  MacScreenRenderer,
+} from './sim/macScreenRenderer.ts';
+import {
+  hitTestPhoneScreen,
+  PhoneScreenRenderer,
+} from './sim/phoneScreenRenderer.ts';
 import { StoryEngine, type StorySnapshot } from './sim/storyEngine.ts';
 import { TftScreenRenderer } from './sim/tftRenderer.ts';
 import { VirtualDeckSim } from './sim/virtualDeck.ts';
@@ -70,21 +78,23 @@ function bootstrap(): void {
     throw new Error('VMX Deck Explorer mount roots are missing from index.html');
   }
 
-  // ── FPS Reticle & Look Mode Pill ──────────────────────────────────────────
+  // ── FPS Reticle, Direct-Hover Cursor Pill & Look Mode Pill ────────────────
   crosshairRoot.innerHTML = `
     <div class="fps-reticle" id="fps-reticle"></div>
     <div class="fps-target-label" id="fps-target-label"></div>
+    <div class="fps-target-label" id="direct-hover-tip" style="top:0;left:0;transform:translate(16px, 16px);"></div>
     <button type="button" class="fps-mode-pill" id="fps-mode-pill" title="Click or press F for Counter-Strike style mouse look">
       <span class="fps-dot"></span>
-      <span id="fps-pill-text">Click scene or press [F] for FPS Mouse Look · WASD Move</span>
+      <span id="fps-pill-text">Click scene or press [F] for FPS Mouse Look · Scroll over knobs &amp; screens</span>
     </button>
   `;
   const reticleEl = document.getElementById('fps-reticle')!;
   const targetLabelEl = document.getElementById('fps-target-label')!;
+  const directHoverTipEl = document.getElementById('direct-hover-tip')!;
   const fpsPillBtn = document.getElementById('fps-mode-pill') as HTMLButtonElement;
   const fpsPillText = document.getElementById('fps-pill-text')!;
 
-  // ── Core Simulation, Audio, Story & Renderers ─────────────────────────────
+  // ── Core Simulation, Audio, Story, Achievements & Renderers ───────────────
   const deck = new VirtualDeckSim();
   const audio = new StudioAudioEngine();
   const tftRenderer = new TftScreenRenderer();
@@ -92,6 +102,12 @@ function bootstrap(): void {
   const phoneRenderer = new PhoneScreenRenderer();
   const librarian = new LibrarianEngine();
   const story = new StoryEngine();
+  const achievements = new AchievementEngine();
+
+  // Seed initial state into multi-step achievement trackers (silently, no toast)
+  achievements.recordScreenMode(deck.getSnapshot().screenMode);
+  achievements.recordBoard(deck.getSnapshot().activeBoard);
+  achievements.recordPlatform(deck.getSnapshot().hostPlatform);
 
   let currentChapter: ChapterId = 1;
   let currentMode: WorldMode = 'studio';
@@ -114,7 +130,24 @@ function bootstrap(): void {
 
   window.addEventListener('pointermove', (ev) => {
     lastPointerPos = { x: ev.clientX, y: ev.clientY };
+    if (directHoverTipEl.classList.contains('visible')) {
+      const clampedX = Math.min(window.innerWidth - 280, Math.max(8, ev.clientX));
+      const clampedY = Math.min(window.innerHeight - 48, Math.max(8, ev.clientY));
+      directHoverTipEl.style.left = `${clampedX}px`;
+      directHoverTipEl.style.top = `${clampedY}px`;
+    }
   });
+
+  // ── Achievement Unlock Helper ─────────────────────────────────────────────
+  const announceAchievement = (unlocked: AchievementDef | null): void => {
+    if (!unlocked) return;
+    audio.playUiClick('chime');
+    storyOverlay.showAchievementToast(unlocked);
+  };
+
+  const unlockAchievement = (id: string): void => {
+    announceAchievement(achievements.unlock(id));
+  };
 
   // ── Helpers for Chapter, Mode, Story, Audio, Tracks, Modules & Scenarios ──
   const stopScenario = (): void => {
@@ -152,6 +185,21 @@ function bootstrap(): void {
     }
   };
 
+  const setPhonePairing = (show: boolean): void => {
+    phoneRenderer.setShowPairing(show);
+    world.setPhoneShowingPairing(show);
+    if (show) {
+      unlockAchievement('qr-trust-anchor');
+    }
+    recordStoryEvent('phone-pairing-toggled');
+  };
+
+  const checkLinuxBoostAchievement = (volume: number): void => {
+    if (deck.getSnapshot().hostPlatform === 'Linux' && volume > 1.01) {
+      unlockAchievement('linux-150-boost');
+    }
+  };
+
   const applyMode = (mode: WorldMode, announce = true): void => {
     currentMode = mode;
     if (mode !== 'studio' && currentChapter < 4) {
@@ -173,16 +221,13 @@ function bootstrap(): void {
     }
   };
 
-  const applyChapter = (chapter: ChapterId, announce = true, moveCamera = true): void => {
+  const applyChapter = (chapter: ChapterId, announce = true): void => {
     currentChapter = chapter;
     if (chapter < 4 && currentMode !== 'studio') {
       currentMode = 'studio';
       world.setMode('studio');
     }
     world.setChapter(chapter);
-    if (!moveCamera) {
-      // Caller will immediately override camera with mission framing
-    }
     moduleInspector.setVisible(chapter === 3);
     if (chapter !== 3) {
       world.selectModule(null);
@@ -208,6 +253,10 @@ function bootstrap(): void {
     const isStoryOrTitle = snap.mode !== 'sandbox';
     hud.setStoryModeActive(isStoryOrTitle);
 
+    if (snap.allMissionsComplete) {
+      unlockAchievement('day-one-grad');
+    }
+
     if (snap.mode === 'title') {
       world.setStoryWaypoint(null);
       lastStagedMissionId = null;
@@ -224,7 +273,7 @@ function bootstrap(): void {
     const isNewMission = lastStagedMissionId !== m.id;
     if (isNewMission || forceCamera) {
       lastStagedMissionId = m.id;
-      applyChapter(m.chapter, false, false);
+      applyChapter(m.chapter, false);
       if (m.worldMode !== currentMode) {
         currentMode = m.worldMode;
         world.setMode(m.worldMode);
@@ -248,7 +297,8 @@ function bootstrap(): void {
       audio.syncFromSnapshot(deck.getSnapshot());
       deck.setAudioRunning(audio.isRunning());
       audio.playUiClick('chime');
-      hud.showToast('Live Web Audio running — turn K2 or drag sliders on the Laptop or Phone!');
+      hud.showToast('Live Web Audio running — scroll over the knobs, Laptop, or Phone to mix!');
+      unlockAchievement('dj-soundcheck');
       recordStoryEvent('audio-started');
     }
   };
@@ -277,6 +327,9 @@ function bootstrap(): void {
       moduleInspector.selectModule(null);
       world.selectModule(null);
       inspector.open(exhibitId, deck.getSnapshot());
+      if (exhibitId === 'usb-wire-bridge') {
+        unlockAchievement('packet-spotter');
+      }
       recordStoryEvent('exhibit-inspected', exhibitId);
     }
   };
@@ -320,6 +373,10 @@ function bootstrap(): void {
       moduleInspector.appendTestRun(moduleId, [...accumulated]);
       audio.playUiClick('chime');
       hud.showToast(`PASS: ${mod.cmakeTarget} isolated tests green!`);
+      unlockAchievement('module-surgeon');
+      if (moduleId.startsWith('mod-embr-')) {
+        unlockAchievement('embr-explorer');
+      }
       recordStoryEvent('module-tested', moduleId);
     }, accum + 180);
     moduleTestTimers.push(doneTid);
@@ -382,11 +439,15 @@ function bootstrap(): void {
     } else if (action === 'press') {
       deck.pressK1Short();
       audio.playUiClick('button');
+      announceAchievement(achievements.recordScreenMode(deck.getSnapshot().screenMode));
       recordStoryEvent('k1-used');
       recordStoryEvent('screen-cycled');
     } else {
       deck.pressK1Long();
       audio.playUiClick('button');
+      if (deck.getSnapshot().displaySleeping) {
+        unlockAchievement('sleep-whisperer');
+      }
       recordStoryEvent('k1-used');
     }
   };
@@ -395,16 +456,136 @@ function bootstrap(): void {
     if (action === 'cw') {
       deck.turnK2(1);
       audio.playUiClick('encoder');
+      unlockAchievement('knob-jockey');
+      const snap = deck.getSnapshot();
+      const allVols = [...snap.devices.map((d) => d.volume), ...snap.sessions.map((s) => s.volume)];
+      if (allVols.some((v) => v > 1.01)) {
+        checkLinuxBoostAchievement(1.1);
+      }
       recordStoryEvent('k2-used');
     } else if (action === 'ccw') {
       deck.turnK2(-1);
       audio.playUiClick('encoder');
+      unlockAchievement('knob-jockey');
       recordStoryEvent('k2-used');
     } else {
       deck.pressK2Short();
       audio.playUiClick('button');
+      unlockAchievement('knob-jockey');
       recordStoryEvent('k2-used');
     }
+  };
+
+  const handleDirectScreenAction = (
+    screen: 'laptop' | 'phone',
+    action: 'click' | 'wheel',
+    uv: { u: number; v: number },
+    wheelDeltaY?: number,
+  ): boolean => {
+    const snap = deck.getSnapshot();
+    const hit =
+      screen === 'phone'
+        ? hitTestPhoneScreen(uv.u, uv.v, snap, phoneRenderer.getShowPairing())
+        : hitTestLaptopScreen(
+            uv.u,
+            uv.v,
+            snap,
+            currentChapter === 4 ? currentMode : 'studio',
+          );
+
+    if (hit.kind === 'none') return false;
+
+    const src = screen === 'phone' ? 'web' : 'mac';
+    const wheelStep = wheelDeltaY !== undefined ? (wheelDeltaY < 0 ? 0.05 : -0.05) : 0;
+
+    if (hit.kind === 'toggle-pairing') {
+      if (action === 'click') {
+        setPhonePairing(!phoneRenderer.getShowPairing());
+        audio.playUiClick('button');
+        return true;
+      }
+      return false;
+    }
+
+    if (hit.kind === 'device-mute' && hit.targetId) {
+      if (action === 'click') {
+        deck.toggleDeviceMute(hit.targetId, src);
+        audio.playUiClick('button');
+        unlockAchievement('screen-slider-pro');
+        if (src === 'web') unlockAchievement('pocket-mixer');
+        recordStoryEvent('mixer-changed', src);
+        return true;
+      }
+      if (action === 'wheel') {
+        const dev = snap.devices.find((d) => d.id === hit.targetId);
+        if (!dev) return false;
+        const nextVol = Math.max(0, Math.min(snap.maxVolume, dev.volume + wheelStep));
+        deck.setDeviceVolume(dev.id, nextVol, src);
+        audio.playUiClick('encoder');
+        unlockAchievement('screen-slider-pro');
+        if (src === 'web') unlockAchievement('pocket-mixer');
+        checkLinuxBoostAchievement(nextVol);
+        recordStoryEvent('mixer-changed', src);
+        return true;
+      }
+    }
+
+    if (hit.kind === 'session-mute' && hit.targetId) {
+      if (action === 'click') {
+        deck.toggleSessionMute(hit.targetId, src);
+        audio.playUiClick('button');
+        unlockAchievement('screen-slider-pro');
+        if (src === 'web') unlockAchievement('pocket-mixer');
+        recordStoryEvent('mixer-changed', src);
+        return true;
+      }
+      if (action === 'wheel') {
+        const sess = snap.sessions.find((s) => s.id === hit.targetId);
+        if (!sess) return false;
+        const nextVol = Math.max(0, Math.min(snap.maxVolume, sess.volume + wheelStep));
+        deck.setSessionVolume(sess.id, nextVol, src);
+        audio.playUiClick('encoder');
+        unlockAchievement('screen-slider-pro');
+        if (src === 'web') unlockAchievement('pocket-mixer');
+        checkLinuxBoostAchievement(nextVol);
+        recordStoryEvent('mixer-changed', src);
+        return true;
+      }
+    }
+
+    if (hit.kind === 'device-slider' && hit.targetId) {
+      const dev = snap.devices.find((d) => d.id === hit.targetId);
+      if (!dev) return false;
+      const nextVol =
+        action === 'wheel'
+          ? Math.max(0, Math.min(snap.maxVolume, dev.volume + wheelStep))
+          : Math.max(0, Math.min(snap.maxVolume, hit.value ?? dev.volume));
+      deck.setDeviceVolume(dev.id, nextVol, src);
+      audio.playUiClick('encoder');
+      unlockAchievement('screen-slider-pro');
+      if (src === 'web') unlockAchievement('pocket-mixer');
+      checkLinuxBoostAchievement(nextVol);
+      recordStoryEvent('mixer-changed', src);
+      return true;
+    }
+
+    if (hit.kind === 'session-slider' && hit.targetId) {
+      const sess = snap.sessions.find((s) => s.id === hit.targetId);
+      if (!sess) return false;
+      const nextVol =
+        action === 'wheel'
+          ? Math.max(0, Math.min(snap.maxVolume, sess.volume + wheelStep))
+          : Math.max(0, Math.min(snap.maxVolume, hit.value ?? sess.volume));
+      deck.setSessionVolume(sess.id, nextVol, src);
+      audio.playUiClick('encoder');
+      unlockAchievement('screen-slider-pro');
+      if (src === 'web') unlockAchievement('pocket-mixer');
+      checkLinuxBoostAchievement(nextVol);
+      recordStoryEvent('mixer-changed', src);
+      return true;
+    }
+
+    return false;
   };
 
   const handleBootAction = (
@@ -420,8 +601,12 @@ function bootstrap(): void {
   ): void => {
     deck.triggerBootloaderAction(action);
     world.triggerHarnessVisual(action);
-    if (action === 'upload-forged' || action === 'power-cut' || action === 'crash-rollback') {
+    if (action === 'upload-forged') {
       audio.playUiClick('alert');
+      unlockAchievement('sig-defender');
+    } else if (action === 'power-cut' || action === 'crash-rollback') {
+      audio.playUiClick('alert');
+      unlockAchievement('unbrickable');
     } else {
       audio.playUiClick('chime');
     }
@@ -518,6 +703,7 @@ function bootstrap(): void {
       `[INFO] Starting "${scenario.title}" (${scenario.steps.length} steps)...`,
     ];
     harnessOverlay.setRunningState(scenario.id, 0, scenarioLogs);
+    unlockAchievement('renode-pilot');
     recordStoryEvent('harness-run', scenario.id);
 
     if (scenario.category === 'bootloader') {
@@ -600,13 +786,30 @@ function bootstrap(): void {
       },
       onInteractK1: (action) => handleK1(action),
       onInteractK2: (action) => handleK2(action),
+      onDirectScreenAction: (screen, action, uv, wheelDeltaY) => {
+        if (story.getSnapshot().mode === 'title') return false;
+        return handleDirectScreenAction(screen, action, uv, wheelDeltaY);
+      },
+      onDirectHoverLabel: (label) => {
+        if (label && story.getSnapshot().mode !== 'title') {
+          directHoverTipEl.textContent = label;
+          const clampedX = Math.min(window.innerWidth - 280, Math.max(8, lastPointerPos.x));
+          const clampedY = Math.min(window.innerHeight - 48, Math.max(8, lastPointerPos.y));
+          directHoverTipEl.style.left = `${clampedX}px`;
+          directHoverTipEl.style.top = `${clampedY}px`;
+          directHoverTipEl.classList.add('visible');
+        } else {
+          directHoverTipEl.classList.remove('visible');
+        }
+      },
       onOpenLibrary: () => openLibrary(),
       onPointerLockChange: (locked) => {
         reticleEl.classList.toggle('active', locked);
         fpsPillBtn.classList.toggle('locked', locked);
+        directHoverTipEl.classList.remove('visible');
         fpsPillText.textContent = locked
-          ? 'FPS Mouse Look Active · Move Mouse to Steer · WASD Move · [Esc] Release Cursor'
-          : 'Click scene or press [F] for FPS Mouse Look · WASD Move · [J] Mission Log';
+          ? 'FPS Mouse Look Active · Scroll over Knobs/Screens to Mix · [Esc] Release Cursor'
+          : 'Click scene or press [F] for FPS Mouse Look · Scroll over knobs & screens';
         if (!locked) {
           targetLabelEl.classList.remove('visible');
           reticleEl.classList.remove('has-target');
@@ -645,6 +848,7 @@ function bootstrap(): void {
       deck.selectBoard(boardId);
       audio.playUiClick('chime');
       hud.showToast(`Swapped MCU board to ${boardId}`);
+      announceAchievement(achievements.recordBoard(boardId));
       recordStoryEvent('board-swapped', boardId);
     },
     onSelectPlatform: (platform) => {
@@ -652,15 +856,17 @@ function bootstrap(): void {
       audio.playUiClick('button');
       hud.showToast(
         platform === 'Linux'
-          ? 'Host OS: Linux PipeWire/PulseAudio (150% volume boost enabled!)'
-          : `Host OS: ${platform} laptop view active`,
+          ? 'Host OS: Linux PipeWire/PulseAudio on Dell XPS (150% boost enabled!)'
+          : platform === 'Windows'
+            ? 'Host OS: Windows 11 WinUI 3 on Dell XPS 14/16'
+            : 'Host OS: macOS SwiftUI on MacBook Pro 16"',
       );
+      announceAchievement(achievements.recordPlatform(platform));
       recordStoryEvent('platform-switched', platform);
     },
     onTogglePhonePairing: () => {
-      phoneRenderer.setShowPairing(!phoneRenderer.getShowPairing());
+      setPhonePairing(!phoneRenderer.getShowPairing());
       audio.playUiClick('button');
-      recordStoryEvent('phone-pairing-toggled');
     },
   });
 
@@ -696,6 +902,8 @@ function bootstrap(): void {
         const src =
           inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
         deck.setSessionVolume(sessionId, vol, src);
+        if (src === 'web') unlockAchievement('pocket-mixer');
+        checkLinuxBoostAchievement(vol);
         recordStoryEvent('mixer-changed', src);
       },
       onToggleSessionMute: (sessionId) => {
@@ -703,12 +911,15 @@ function bootstrap(): void {
           inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
         deck.toggleSessionMute(sessionId, src);
         audio.playUiClick('button');
+        if (src === 'web') unlockAchievement('pocket-mixer');
         recordStoryEvent('mixer-changed', src);
       },
       onSetDeviceVolume: (deviceId, vol) => {
         const src =
           inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
         deck.setDeviceVolume(deviceId, vol, src);
+        if (src === 'web') unlockAchievement('pocket-mixer');
+        checkLinuxBoostAchievement(vol);
         recordStoryEvent('mixer-changed', src);
       },
       onToggleDeviceMute: (deviceId) => {
@@ -716,23 +927,25 @@ function bootstrap(): void {
           inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
         deck.toggleDeviceMute(deviceId, src);
         audio.playUiClick('button');
+        if (src === 'web') unlockAchievement('pocket-mixer');
         recordStoryEvent('mixer-changed', src);
       },
       onSelectBoard: (boardId) => {
         deck.selectBoard(boardId);
         audio.playUiClick('chime');
+        announceAchievement(achievements.recordBoard(boardId));
         recordStoryEvent('board-swapped', boardId);
       },
       onSelectPlatform: (platform) => {
         deck.setHostPlatform(platform);
         audio.playUiClick('button');
+        announceAchievement(achievements.recordPlatform(platform));
         recordStoryEvent('platform-switched', platform);
       },
       onTriggerBootloader: (action) => handleBootAction(action),
       onTogglePhonePairing: () => {
-        phoneRenderer.setShowPairing(!phoneRenderer.getShowPairing());
+        setPhonePairing(!phoneRenderer.getShowPairing());
         audio.playUiClick('button');
-        recordStoryEvent('phone-pairing-toggled');
       },
     },
   );
@@ -750,6 +963,7 @@ function bootstrap(): void {
       },
       onStartTrack: (trackId) => startTrack(trackId),
       onAskLibrarian: () => {
+        unlockAchievement('library-scholar');
         recordStoryEvent('librarian-asked');
       },
     },
@@ -772,49 +986,59 @@ function bootstrap(): void {
     },
   );
 
-  const storyOverlay = new StoryOverlay(storyRoot, STORY_MISSIONS, {
-    onStartCampaign: () => {
-      story.startCampaign();
-      audio.playUiClick('chime');
+  const storyOverlay = new StoryOverlay(
+    storyRoot,
+    STORY_MISSIONS,
+    {
+      onStartCampaign: () => {
+        story.startCampaign();
+        audio.playUiClick('chime');
+      },
+      onRestartCampaign: () => {
+        story.restartCampaign();
+        audio.playUiClick('chime');
+      },
+      onEnterSandbox: () => {
+        story.enterSandbox();
+        hud.showToast('Sandbox Mode — explore freely or press [J] to return to the Story!');
+      },
+      onReturnToStory: () => {
+        story.returnToStory();
+      },
+      onAdvanceBeat: () => {
+        story.advanceBeat();
+        audio.playUiClick('encoder');
+      },
+      onPrevBeat: () => {
+        story.prevBeat();
+        audio.playUiClick('encoder');
+      },
+      onAnswerQuiz: (optionIndex) => {
+        const correct = story.answerQuiz(optionIndex);
+        audio.playUiClick(correct ? 'chime' : 'alert');
+      },
+      onNextMission: () => {
+        inspector.close();
+        story.nextMission();
+        audio.playUiClick('chime');
+      },
+      onJumpToMission: (index) => {
+        inspector.close();
+        story.jumpToMission(index);
+        audio.playUiClick('button');
+      },
+      onFlyToWaypoint: () => {
+        const m = story.getSnapshot().mission;
+        world.flyToPosition(m.cameraPos, m.cameraLookAt, 1.15);
+      },
+      onOpenLibrary: () => openLibrary(),
     },
-    onRestartCampaign: () => {
-      story.restartCampaign();
-      audio.playUiClick('chime');
-    },
-    onEnterSandbox: () => {
-      story.enterSandbox();
-      hud.showToast('Sandbox Mode — explore freely or press [J] to return to the Story!');
-    },
-    onReturnToStory: () => {
-      story.returnToStory();
-    },
-    onAdvanceBeat: () => {
-      story.advanceBeat();
-      audio.playUiClick('encoder');
-    },
-    onPrevBeat: () => {
-      story.prevBeat();
-      audio.playUiClick('encoder');
-    },
-    onAnswerQuiz: (optionIndex) => {
-      const correct = story.answerQuiz(optionIndex);
-      audio.playUiClick(correct ? 'chime' : 'alert');
-    },
-    onNextMission: () => {
-      inspector.close();
-      story.nextMission();
-      audio.playUiClick('chime');
-    },
-    onJumpToMission: (index) => {
-      inspector.close();
-      story.jumpToMission(index);
-      audio.playUiClick('button');
-    },
-    onFlyToWaypoint: () => {
-      const m = story.getSnapshot().mission;
-      world.flyToPosition(m.cameraPos, m.cameraLookAt, 1.15);
-    },
-    onOpenLibrary: () => openLibrary(),
+    ACHIEVEMENTS,
+  );
+
+  storyOverlay.updateAchievements(achievements.getSnapshot());
+  achievements.subscribe((achSnap) => {
+    storyOverlay.updateAchievements(achSnap);
   });
 
   const computeDistanceToWaypoint = (snap: StorySnapshot): number | undefined => {

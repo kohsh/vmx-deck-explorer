@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EXHIBITS } from '../data/knowledgeGraph.ts';
+import { hitTestLaptopScreen } from '../sim/macScreenRenderer.ts';
+import { hitTestPhoneScreen } from '../sim/phoneScreenRenderer.ts';
 import type {
   ChapterId,
   ExhibitNode,
@@ -28,6 +30,13 @@ export interface WorldCallbacks {
   onOpenLibrary?: () => void;
   onPointerLockChange?: (locked: boolean) => void;
   onCrosshairTargetChange?: (label: string | null) => void;
+  onDirectScreenAction?: (
+    screen: 'laptop' | 'phone',
+    action: 'click' | 'wheel',
+    uv: { u: number; v: number },
+    wheelDeltaY?: number
+  ) => boolean;
+  onDirectHoverLabel?: (label: string | null) => void;
 }
 
 interface ModePalette {
@@ -217,17 +226,24 @@ function createGlowDotTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function extractInteraction(obj: THREE.Object3D | null): {
+interface RaycastHitInfo {
   moduleId: string | null;
   exhibitId: string | null;
   controlAction: string | null;
   dependencyNodeId: string | null;
-} {
+  wheelEncoder: 'k1' | 'k2' | null;
+  interactiveScreen: 'laptop' | 'phone' | null;
+  uv: { u: number; v: number } | null;
+}
+
+function extractInteraction(obj: THREE.Object3D | null): Omit<RaycastHitInfo, 'uv'> {
   let curr: THREE.Object3D | null = obj;
   let moduleId: string | null = null;
   let exhibitId: string | null = null;
   let controlAction: string | null = null;
   let dependencyNodeId: string | null = null;
+  let wheelEncoder: 'k1' | 'k2' | null = null;
+  let interactiveScreen: 'laptop' | 'phone' | null = null;
   while (curr) {
     if (!moduleId && typeof curr.userData.moduleId === 'string') {
       moduleId = curr.userData.moduleId;
@@ -238,13 +254,42 @@ function extractInteraction(obj: THREE.Object3D | null): {
     if (!dependencyNodeId && typeof curr.userData.dependencyNodeId === 'string') {
       dependencyNodeId = curr.userData.dependencyNodeId;
     }
+    if (
+      !wheelEncoder &&
+      (curr.userData.wheelEncoder === 'k1' || curr.userData.wheelEncoder === 'k2')
+    ) {
+      wheelEncoder = curr.userData.wheelEncoder;
+    }
+    if (
+      !interactiveScreen &&
+      (curr.userData.interactiveScreen === 'laptop' ||
+        curr.userData.interactiveScreen === 'phone')
+    ) {
+      interactiveScreen = curr.userData.interactiveScreen;
+    }
     if (!exhibitId && typeof curr.userData.exhibitId === 'string') {
       exhibitId = curr.userData.exhibitId;
     }
-    if (moduleId && exhibitId && controlAction && dependencyNodeId) break;
+    if (
+      moduleId &&
+      exhibitId &&
+      controlAction &&
+      dependencyNodeId &&
+      wheelEncoder &&
+      interactiveScreen
+    ) {
+      break;
+    }
     curr = curr.parent;
   }
-  return { moduleId, exhibitId, controlAction, dependencyNodeId };
+  return {
+    moduleId,
+    exhibitId,
+    controlAction,
+    dependencyNodeId,
+    wheelEncoder,
+    interactiveScreen,
+  };
 }
 
 export class WorldEngine {
@@ -291,9 +336,14 @@ export class WorldEngine {
   private hoveredExhibitId: string | null = null;
   private hoveredModuleId: string | null = null;
   private crosshairLabel: string | null = null;
+  private directHoverLabel: string | null = null;
   private nearExhibitId: string | null = null;
   private activeDepNodeId: string | null = null;
   private lastHoverCheckMs = 0;
+  private lastDirectRefreshMs = 0;
+  private lastMouseClient = { x: 0, y: 0 };
+  private latestSnap: VirtualDeckSnapshot | null = null;
+  private phoneShowingPairing = false;
   private ecosystemReveal = 0;
 
   private readonly onPointerDownBound: (e: PointerEvent) => void;
@@ -353,12 +403,19 @@ export class WorldEngine {
         ? this.canvas.clientWidth / this.canvas.clientHeight
         : window.innerWidth / Math.max(1, window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(50, aspect, 0.25, 240);
-    this.controller = new PlayerController(this.camera, this.canvas, (locked) => {
-      if (!locked) {
-        this.setCrosshairLabel(null);
-      }
-      this.callbacks.onPointerLockChange?.(locked);
-    });
+    this.controller = new PlayerController(
+      this.camera,
+      this.canvas,
+      (locked) => {
+        if (!locked) {
+          this.setCrosshairLabel(null);
+        } else {
+          this.setDirectHoverLabel(null);
+        }
+        this.callbacks.onPointerLockChange?.(locked);
+      },
+      (e) => this.handleWheelIntercept(e)
+    );
 
     // 4. High-Craft Studio Lighting Rig
     const initPal = MODE_PALETTES.studio;
@@ -525,12 +582,7 @@ export class WorldEngine {
     return DESK_EXHIBIT_OVERRIDES[ex.id]?.pos ?? ex.position;
   }
 
-  private raycastNdc(ndcX: number, ndcY: number): {
-    moduleId: string | null;
-    exhibitId: string | null;
-    controlAction: string | null;
-    dependencyNodeId: string | null;
-  } {
+  private raycastNdc(ndcX: number, ndcY: number): RaycastHitInfo {
     this.pointerNdc.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const hits = this.raycaster.intersectObjects(this.scene.children, true);
@@ -552,9 +604,14 @@ export class WorldEngine {
         result.moduleId ||
         result.controlAction ||
         result.dependencyNodeId ||
+        result.wheelEncoder ||
+        result.interactiveScreen ||
         result.exhibitId
       ) {
-        return result;
+        return {
+          ...result,
+          uv: hit.uv ? { u: hit.uv.x, v: hit.uv.y } : null,
+        };
       }
     }
     return {
@@ -562,15 +619,13 @@ export class WorldEngine {
       exhibitId: null,
       controlAction: null,
       dependencyNodeId: null,
+      wheelEncoder: null,
+      interactiveScreen: null,
+      uv: null,
     };
   }
 
-  private raycastPointer(e: PointerEvent): {
-    moduleId: string | null;
-    exhibitId: string | null;
-    controlAction: string | null;
-    dependencyNodeId: string | null;
-  } {
+  private raycastClient(clientX: number, clientY: number): RaycastHitInfo {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) {
       return {
@@ -578,11 +633,18 @@ export class WorldEngine {
         exhibitId: null,
         controlAction: null,
         dependencyNodeId: null,
+        wheelEncoder: null,
+        interactiveScreen: null,
+        uv: null,
       };
     }
-    const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
     return this.raycastNdc(ndcX, ndcY);
+  }
+
+  private raycastPointer(e: PointerEvent): RaycastHitInfo {
+    return this.raycastClient(e.clientX, e.clientY);
   }
 
   private setCrosshairLabel(label: string | null): void {
@@ -592,16 +654,51 @@ export class WorldEngine {
     }
   }
 
-  private describeTarget(hit: {
-    moduleId: string | null;
-    exhibitId: string | null;
-    controlAction: string | null;
-    dependencyNodeId: string | null;
-  }): string | null {
-    if (hit.controlAction === 'k1-cw' || hit.controlAction === 'k1-ccw') return 'Click · Turn K1 Nav Knob';
-    if (hit.controlAction === 'k1-press') return 'Click · Press K1 (Cycle TFT Screen)';
-    if (hit.controlAction === 'k2-cw' || hit.controlAction === 'k2-ccw') return 'Click · Turn K2 Volume Knob';
-    if (hit.controlAction === 'k2-press') return 'Click · Press K2 (Toggle Mute)';
+  private setDirectHoverLabel(label: string | null): void {
+    if (label !== this.directHoverLabel) {
+      this.directHoverLabel = label;
+      this.callbacks.onDirectHoverLabel?.(label);
+    }
+  }
+
+  public setPhoneShowingPairing(showing: boolean): void {
+    this.phoneShowingPairing = showing;
+  }
+
+  private describeDirectInteraction(hit: RaycastHitInfo): string | null {
+    if (hit.interactiveScreen && hit.uv && this.latestSnap) {
+      const action =
+        hit.interactiveScreen === 'phone'
+          ? hitTestPhoneScreen(
+              hit.uv.u,
+              hit.uv.v,
+              this.latestSnap,
+              this.phoneShowingPairing
+            )
+          : hitTestLaptopScreen(hit.uv.u, hit.uv.v, this.latestSnap, this.mode);
+      if (action.kind !== 'none' && action.label) {
+        return action.label;
+      }
+    }
+
+    if (hit.controlAction === 'k1-cw' || hit.controlAction === 'k1-ccw') {
+      return 'Scroll · Turn K1 Nav · Click · Step K1';
+    }
+    if (hit.controlAction === 'k1-press' || hit.wheelEncoder === 'k1') {
+      return 'Scroll · Turn K1 Nav · Click · Next Screen';
+    }
+    if (hit.controlAction === 'k2-cw' || hit.controlAction === 'k2-ccw') {
+      return 'Scroll · Turn K2 Volume · Click · Step K2';
+    }
+    if (hit.controlAction === 'k2-press' || hit.wheelEncoder === 'k2') {
+      return 'Scroll · Turn K2 Volume · Click · Mute';
+    }
+    return null;
+  }
+
+  private describeTarget(hit: RaycastHitInfo): string | null {
+    const directLabel = this.describeDirectInteraction(hit);
+    if (directLabel) return directLabel;
     if (hit.controlAction === 'open-library') return 'Click · Talk to Aria & Open Library';
     if (hit.moduleId) return `Click · Isolate Module (${hit.moduleId.replace(/^mod-/, '')})`;
     if (hit.dependencyNodeId && this.mode === 'foundry') return `Click · Highlight ${hit.dependencyNodeId}`;
@@ -612,15 +709,55 @@ export class WorldEngine {
     return null;
   }
 
-  private dispatchHit(
-    hit: {
-      moduleId: string | null;
-      exhibitId: string | null;
-      controlAction: string | null;
-      dependencyNodeId: string | null;
-    },
-    fromPointerLock: boolean
-  ): boolean {
+  private handleWheelIntercept(e: WheelEvent): boolean {
+    if (e.deltaY === 0) return false;
+
+    const locked = this.controller.isPointerLocked();
+    if (!locked && (e.clientX !== 0 || e.clientY !== 0)) {
+      this.lastMouseClient.x = e.clientX;
+      this.lastMouseClient.y = e.clientY;
+    }
+
+    const hit = locked
+      ? this.raycastNdc(0, 0)
+      : this.raycastClient(this.lastMouseClient.x, this.lastMouseClient.y);
+
+    if (hit.wheelEncoder === 'k1') {
+      this.callbacks.onInteractK1?.(e.deltaY < 0 ? 'cw' : 'ccw');
+      return true;
+    }
+    if (hit.wheelEncoder === 'k2') {
+      this.callbacks.onInteractK2?.(e.deltaY < 0 ? 'cw' : 'ccw');
+      return true;
+    }
+    if (hit.interactiveScreen && hit.uv) {
+      const handled =
+        this.callbacks.onDirectScreenAction?.(
+          hit.interactiveScreen,
+          'wheel',
+          hit.uv,
+          e.deltaY
+        ) ?? false;
+      if (handled) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private dispatchHit(hit: RaycastHitInfo, fromPointerLock: boolean): boolean {
+    if (hit.interactiveScreen && hit.uv) {
+      const handled =
+        this.callbacks.onDirectScreenAction?.(
+          hit.interactiveScreen,
+          'click',
+          hit.uv
+        ) ?? false;
+      if (handled) {
+        return true;
+      }
+    }
+
     if (hit.moduleId) {
       if (fromPointerLock) this.controller.exitPointerLock();
       this.selectModule(hit.moduleId);
@@ -681,9 +818,13 @@ export class WorldEngine {
   }
 
   private handlePointerMove(e: PointerEvent): void {
+    this.lastMouseClient.x = e.clientX;
+    this.lastMouseClient.y = e.clientY;
+
     if (this.controller.isPointerLocked()) return;
     if (this.controller.isPointerActive()) {
       this.canvas.style.cursor = 'grabbing';
+      this.setDirectHoverLabel(null);
       return;
     }
 
@@ -691,13 +832,27 @@ export class WorldEngine {
     if (now - this.lastHoverCheckMs < 32) return;
     this.lastHoverCheckMs = now;
 
-    const { moduleId, exhibitId, controlAction, dependencyNodeId } =
-      this.raycastPointer(e);
+    const hit = this.raycastPointer(e);
+    const {
+      moduleId,
+      exhibitId,
+      controlAction,
+      dependencyNodeId,
+      wheelEncoder,
+      interactiveScreen,
+    } = hit;
     this.hoveredModuleId = moduleId;
     this.canvas.style.cursor =
-      moduleId || exhibitId || controlAction || dependencyNodeId
+      moduleId ||
+      exhibitId ||
+      controlAction ||
+      dependencyNodeId ||
+      wheelEncoder ||
+      interactiveScreen
         ? 'pointer'
         : 'crosshair';
+
+    this.setDirectHoverLabel(this.describeDirectInteraction(hit));
 
     if (exhibitId !== this.hoveredExhibitId) {
       this.hoveredExhibitId = exhibitId;
@@ -746,6 +901,7 @@ export class WorldEngine {
 
   private clearHover(): void {
     this.hoveredModuleId = null;
+    this.setDirectHoverLabel(null);
     if (this.hoveredExhibitId !== null) {
       this.hoveredExhibitId = null;
       this.hoverBeacon.visible = false;
@@ -833,19 +989,32 @@ export class WorldEngine {
   public update(dt: number, snap: VirtualDeckSnapshot): void {
     const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
     this.elapsed += safeDt;
+    this.latestSnap = snap;
 
     // 1. Update Player Controller
     this.controller.update(safeDt);
     const playerPos = this.controller.getPosition();
 
-    // 1b. When FPS Pointer Lock is active, raycast from center crosshair
+    // 1b. When FPS Pointer Lock is active, raycast from center crosshair;
+    //     otherwise refresh live % readout when hovering a direct 3D screen/encoder control.
+    const nowMs = performance.now();
     if (this.controller.isPointerLocked()) {
-      const nowMs = performance.now();
       if (nowMs - this.lastHoverCheckMs >= 40) {
         this.lastHoverCheckMs = nowMs;
         const centerHit = this.raycastNdc(0, 0);
         this.setCrosshairLabel(this.describeTarget(centerHit));
       }
+    } else if (
+      this.directHoverLabel !== null &&
+      !this.controller.isPointerActive() &&
+      nowMs - this.lastDirectRefreshMs >= 80
+    ) {
+      this.lastDirectRefreshMs = nowMs;
+      const hoverHit = this.raycastClient(
+        this.lastMouseClient.x,
+        this.lastMouseClient.y
+      );
+      this.setDirectHoverLabel(this.describeDirectInteraction(hoverHit));
     }
 
     // 2. Smoothly lerp atmosphere, fog & lights to active WorldMode palette

@@ -66,6 +66,7 @@ export class PlayerController {
   private lastPointerY = 0;
   private dragDistance = 0;
   private readonly onLockChange?: (locked: boolean) => void;
+  private wheelInterceptor?: (e: WheelEvent) => boolean;
 
   private flight: FlightState | null = null;
 
@@ -87,11 +88,13 @@ export class PlayerController {
   constructor(
     camera: THREE.PerspectiveCamera,
     domElement: HTMLElement,
-    onLockChange?: (locked: boolean) => void
+    onLockChange?: (locked: boolean) => void,
+    onWheelIntercept?: (e: WheelEvent) => boolean
   ) {
     this.camera = camera;
     this.domElement = domElement;
     this.onLockChange = onLockChange;
+    this.wheelInterceptor = onWheelIntercept;
 
     this.camera.rotation.order = 'YXZ';
     this.camera.position.set(0.5, 8.8, 17.5);
@@ -244,7 +247,15 @@ export class PlayerController {
     this.pointerDown = false;
   }
 
+  public setWheelInterceptor(fn?: (e: WheelEvent) => boolean): void {
+    this.wheelInterceptor = fn;
+  }
+
   private handleWheel(e: WheelEvent): void {
+    if (this.wheelInterceptor && this.wheelInterceptor(e)) {
+      e.preventDefault();
+      return;
+    }
     e.preventDefault();
     this.flight = null;
     const clampedDelta = clamp(e.deltaY, -160, 160);

@@ -439,6 +439,13 @@ function tagAction(
   });
 }
 
+function tagWheelEncoder(root: THREE.Object3D, encoder: 'k1' | 'k2'): void {
+  root.userData.wheelEncoder = encoder;
+  root.traverse((child) => {
+    child.userData.wheelEncoder = encoder;
+  });
+}
+
 function createContactShadowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -1483,6 +1490,7 @@ export function createHardwareDeckBench(
     tagAction(cwPad, 'hardware-deck', `${prefix}-cw`);
 
     encRoot.add(ccwPad, cwPad);
+    tagWheelEncoder(encRoot, prefix);
     deckGroup.add(encRoot);
 
     // Chapter 2+ floating callout sprite
@@ -1495,6 +1503,7 @@ export function createHardwareDeckBench(
     lblSprite.scale.set(1.85, 0.45, 1);
     lblSprite.position.set(pinX + shaftX, 2.55, centerZ + 0.25);
     tagAction(lblSprite, 'hardware-deck', `${prefix}-press`);
+    tagWheelEncoder(lblSprite, prefix);
     encoderSpritesGroup.add(lblSprite);
 
     return { root: encRoot, knobPivot, sprite: lblSprite };
