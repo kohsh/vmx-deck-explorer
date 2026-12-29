@@ -272,8 +272,10 @@ export class PlayerController {
     }
 
     const sensitivity = 0.0042;
-    this.yaw -= dx * sensitivity;
-    this.pitch = clamp(this.pitch - dy * sensitivity * 0.92, MIN_PITCH, MAX_PITCH);
+    // On touch screens, dragging a finger right/down pulls the scene right/down (natural iOS pan)
+    const sign = e.pointerType === 'touch' ? 1 : -1;
+    this.yaw += sign * dx * sensitivity;
+    this.pitch = clamp(this.pitch + sign * dy * sensitivity * 0.92, MIN_PITCH, MAX_PITCH);
   }
 
   private handlePointerUp(): void {
