@@ -81,8 +81,8 @@ export const STORY_MISSIONS: StoryMission[] = [
     worldMode: 'studio',
     waypointExhibitId: 'macbook-host',
     waypointPosition: { x: -11, y: 2.5, z: -3.5 },
-    cameraPos: { x: -5.5, y: 6.2, z: 7.5 },
-    cameraLookAt: { x: -11, y: 2.6, z: -3.5 },
+    cameraPos: { x: -3.5, y: 7.8, z: 13.5 },
+    cameraLookAt: { x: -6.5, y: 2.6, z: -3.2 },
     briefingBeats: [
       {
         ...ARIA,
@@ -135,9 +135,9 @@ export const STORY_MISSIONS: StoryMission[] = [
     chapter: 1,
     worldMode: 'studio',
     waypointExhibitId: 'hardware-deck',
-    waypointPosition: { x: 9.5, y: 2.0, z: -3.5 },
-    cameraPos: { x: 5.0, y: 6.0, z: 6.8 },
-    cameraLookAt: { x: 9.5, y: 1.8, z: -3.5 },
+    waypointPosition: { x: 5.8, y: 2.0, z: -3.2 },
+    cameraPos: { x: 4.5, y: 6.2, z: 7.5 },
+    cameraLookAt: { x: 5.8, y: 1.6, z: -3.2 },
     briefingBeats: [
       {
         ...ARIA,
@@ -183,9 +183,9 @@ export const STORY_MISSIONS: StoryMission[] = [
     chapter: 1,
     worldMode: 'studio',
     waypointExhibitId: 'web-mixer-island',
-    waypointPosition: { x: 9.5, y: 2.2, z: 5.5 },
-    cameraPos: { x: 4.5, y: 5.2, z: 12.2 },
-    cameraLookAt: { x: 9.5, y: 2.0, z: 5.5 },
+    waypointPosition: { x: 17.4, y: 2.2, z: 1.4 },
+    cameraPos: { x: 13.5, y: 5.0, z: 9.8 },
+    cameraLookAt: { x: 17.4, y: 2.2, z: 1.4 },
     briefingBeats: [
       {
         ...ARIA,
@@ -236,9 +236,9 @@ export const STORY_MISSIONS: StoryMission[] = [
     chapter: 2,
     worldMode: 'studio',
     waypointExhibitId: 'usb-wire-bridge',
-    waypointPosition: { x: 0.5, y: 1.5, z: -3.0 },
-    cameraPos: { x: 0.5, y: 6.8, z: 9.5 },
-    cameraLookAt: { x: 0.5, y: 1.4, z: -3.0 },
+    waypointPosition: { x: -1.2, y: 1.2, z: -6.5 },
+    cameraPos: { x: -0.5, y: 6.8, z: 7.2 },
+    cameraLookAt: { x: -1.0, y: 1.2, z: -5.5 },
     briefingBeats: [
       {
         ...ARIA,
@@ -298,9 +298,9 @@ export const STORY_MISSIONS: StoryMission[] = [
     chapter: 2,
     worldMode: 'studio',
     waypointExhibitId: 'web-mixer-island',
-    waypointPosition: { x: 9.5, y: 3.0, z: 5.5 },
-    cameraPos: { x: 3.5, y: 7.2, z: 14.5 },
-    cameraLookAt: { x: 9.5, y: 2.5, z: 5.5 },
+    waypointPosition: { x: 17.4, y: 3.0, z: 1.4 },
+    cameraPos: { x: 11.8, y: 7.0, z: 12.5 },
+    cameraLookAt: { x: 17.4, y: 2.5, z: 1.4 },
     briefingBeats: [
       {
         ...ARIA,
@@ -460,9 +460,9 @@ export const STORY_MISSIONS: StoryMission[] = [
     chapter: 3,
     worldMode: 'studio',
     waypointExhibitId: 'hardware-deck',
-    waypointPosition: { x: 9.5, y: 2.2, z: -3.5 },
-    cameraPos: { x: 3.5, y: 7.0, z: 9.0 },
-    cameraLookAt: { x: 9.5, y: 2.0, z: -3.5 },
+    waypointPosition: { x: 5.8, y: 2.2, z: -3.2 },
+    cameraPos: { x: 3.2, y: 6.8, z: 8.8 },
+    cameraLookAt: { x: 5.8, y: 1.8, z: -3.2 },
     briefingBeats: [
       {
         ...ARIA,
@@ -552,9 +552,9 @@ export const STORY_MISSIONS: StoryMission[] = [
     chapter: 2,
     worldMode: 'studio',
     waypointExhibitId: 'bootloader-vault',
-    waypointPosition: { x: 21, y: 2.5, z: 3.5 },
-    cameraPos: { x: 13.5, y: 6.8, z: 12.0 },
-    cameraLookAt: { x: 21, y: 2.4, z: 3.5 },
+    waypointPosition: { x: 25.0, y: 2.5, z: -5.0 },
+    cameraPos: { x: 18.0, y: 7.0, z: 6.5 },
+    cameraLookAt: { x: 25.0, y: 2.4, z: -5.0 },
     briefingBeats: [
       {
         ...ARIA,

@@ -97,10 +97,10 @@ export class PlayerController {
     this.wheelInterceptor = onWheelIntercept;
 
     this.camera.rotation.order = 'YXZ';
-    this.camera.position.set(0.5, 8.8, 17.5);
+    this.camera.position.set(2.2, 9.6, 21.2);
     const initial = computeYawPitchFromLook(
       this.camera.position,
-      new THREE.Vector3(-0.2, 2.4, -1.8)
+      new THREE.Vector3(2.0, 2.2, -1.8)
     );
     this.yaw = initial.yaw;
     this.pitch = initial.pitch;

@@ -273,7 +273,9 @@ export class StoryEngine {
 
   public startCampaign(): void {
     this.mode = 'story';
+    this.missionIndex = 0;
     this.beatIndex = 0;
+    this.graduated = false;
     this.saveToStorage();
     this.emit();
   }

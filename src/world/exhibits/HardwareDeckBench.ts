@@ -1004,12 +1004,12 @@ export function createHardwareDeckBench(
 
   // =========================================================================
   // 1. DUAL 30-ROW (400 TIE-POINT) SIDE-BY-SIDE BREADBOARDS (`hardware-deck`)
-  //    Centered at (9.5, 0, -3.5), gently angled rotation.y = -0.14
+  //    Centered at (5.8, 0, -3.2), gently angled rotation.y = -0.10
   // =========================================================================
   const deckGroup = new THREE.Group();
   deckGroup.name = 'HardwareDeckBench';
-  deckGroup.position.set(9.5, 0, -3.5);
-  deckGroup.rotation.y = -0.14;
+  deckGroup.position.set(5.8, 0, -3.2);
+  deckGroup.rotation.y = -0.1;
 
   // Soft contact shadow directly on the charcoal desk mat
   const contactShadowTex = track(createContactShadowTexture());
@@ -2637,9 +2637,9 @@ export function createHardwareDeckBench(
       [
         lapExit,
         lapLead,
-        new THREE.Vector3(-2.45, 0.145, -7.85),
-        new THREE.Vector3(1.5, 0.145, -8.85),
-        new THREE.Vector3(5.55, 0.15, -9.05),
+        new THREE.Vector3(-3.1, 0.145, -7.65),
+        new THREE.Vector3(0.2, 0.145, -8.55),
+        new THREE.Vector3(2.9, 0.15, -8.65),
         mcuApproach,
         mcuExit,
       ],
@@ -2694,7 +2694,7 @@ export function createHardwareDeckBench(
   group.add(usbGroup);
 
   // =========================================================================
-  // 8. ED25519 BOOTLOADER VAULT (`bootloader-vault` at (21, 0, 3.5)) — CH 2+
+  // 8. ED25519 BOOTLOADER VAULT (`bootloader-vault` at (25.0, 0, -5.0)) — CH 2+
   // =========================================================================
   const vaultBenchMat = track(
     new THREE.MeshStandardMaterial({
@@ -2705,7 +2705,7 @@ export function createHardwareDeckBench(
   );
   const bootloaderVaultGroup = new THREE.Group();
   bootloaderVaultGroup.name = 'BootloaderVaultGroup';
-  bootloaderVaultGroup.position.set(21, 0, 3.5);
+  bootloaderVaultGroup.position.set(25.0, 0, -5.0);
   bootloaderVaultGroup.visible = false;
 
   const vaultBase = new THREE.Mesh(

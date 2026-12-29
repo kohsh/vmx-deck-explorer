@@ -68,13 +68,13 @@ interface ChapterCameraPreset {
 
 const CHAPTER_CAMERAS: Record<ChapterId, ChapterCameraPreset> = {
   1: {
-    pos: { x: 0.5, y: 8.8, z: 17.5 },
-    lookAt: { x: -0.2, y: 2.4, z: -1.8 },
+    pos: { x: 2.2, y: 9.6, z: 21.2 },
+    lookAt: { x: 2.0, y: 2.2, z: -1.8 },
     duration: 1.15,
   },
   2: {
-    pos: { x: -1.0, y: 12.5, z: 25.0 },
-    lookAt: { x: -1.0, y: 2.8, z: -1.0 },
+    pos: { x: 1.0, y: 13.0, z: 26.5 },
+    lookAt: { x: 1.0, y: 2.8, z: -1.5 },
     duration: 1.25,
   },
   3: {
@@ -100,19 +100,19 @@ const DESK_EXHIBIT_OVERRIDES: Record<
     lookY: 2.8,
   },
   'hardware-deck': {
-    pos: { x: 9.5, y: 0, z: -3.5 },
-    cameraOffset: { x: -3.2, y: 6.2, z: 11.8 },
-    lookY: 2.0,
+    pos: { x: 5.8, y: 0, z: -3.2 },
+    cameraOffset: { x: -1.5, y: 6.4, z: 11.8 },
+    lookY: 1.8,
   },
   'usb-wire-bridge': {
-    pos: { x: 0.5, y: 0, z: -3.0 },
-    cameraOffset: { x: 0, y: 5.5, z: 10.5 },
-    lookY: 1.2,
+    pos: { x: -1.2, y: 0, z: -6.2 },
+    cameraOffset: { x: 0, y: 5.8, z: 11.5 },
+    lookY: 1.0,
   },
   'web-mixer-island': {
-    pos: { x: 9.5, y: 0, z: 5.5 },
-    cameraOffset: { x: -3.6, y: 5.2, z: 9.2 },
-    lookY: 2.8,
+    pos: { x: 17.4, y: 0, z: 1.4 },
+    cameraOffset: { x: -3.4, y: 4.8, z: 9.2 },
+    lookY: 2.6,
   },
   'audio-apps-stage': {
     pos: { x: -21, y: 0, z: 6 },
@@ -120,8 +120,8 @@ const DESK_EXHIBIT_OVERRIDES: Record<
     lookY: 2.2,
   },
   'bootloader-vault': {
-    pos: { x: 21, y: 0, z: 3.5 },
-    cameraOffset: { x: -8.0, y: 6.0, z: 10.5 },
+    pos: { x: 25.0, y: 0, z: -5.0 },
+    cameraOffset: { x: -6.8, y: 6.2, z: 11.0 },
     lookY: 2.6,
   },
 };
@@ -457,7 +457,7 @@ export class WorldEngine {
 
     // Subtle cool key accent over Hardware Deck & Module Stack
     this.benchLight = new THREE.PointLight(0x93c5fd, 10, 32, 1.5);
-    this.benchLight.position.set(9.5, 10, -2.5);
+    this.benchLight.position.set(6.0, 10, -2.5);
     this.scene.add(this.benchLight);
 
     // 5. Build all 7 modular exhibit rigs

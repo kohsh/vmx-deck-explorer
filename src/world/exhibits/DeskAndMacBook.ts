@@ -1177,8 +1177,8 @@ export function createDeskAndMacBook(
   const pathways: [THREE.Vector3, THREE.Vector3][] = [
     [new THREE.Vector3(-11, 0.04, -3.5), new THREE.Vector3(-21, 0.04, 6)],
     [new THREE.Vector3(-11, 0.04, -3.5), new THREE.Vector3(-16, 0.04, -26)],
-    [new THREE.Vector3(9.5, 0.04, -3.5), new THREE.Vector3(21, 0.04, 3.5)],
-    [new THREE.Vector3(9.5, 0.04, -3.5), new THREE.Vector3(16, 0.04, -26)],
+    [new THREE.Vector3(5.8, 0.04, -3.2), new THREE.Vector3(25.0, 0.04, -5.0)],
+    [new THREE.Vector3(5.8, 0.04, -3.2), new THREE.Vector3(16, 0.04, -26)],
     [new THREE.Vector3(-11, 0.04, -3.5), new THREE.Vector3(-10, 0.04, 24)],
     [new THREE.Vector3(-16, 0.04, -26), new THREE.Vector3(0, 0.04, -40)],
     [new THREE.Vector3(16, 0.04, -26), new THREE.Vector3(0, 0.04, -40)],
@@ -2149,11 +2149,11 @@ export function createDeskAndMacBook(
   group.add(laptopAnchorGroup);
 
   // =========================================================================
-  // 4. SMARTPHONE ON ANODIZED MAGSAFE STAND (`web-mixer-island` at (9.5, 0, 5.5))
+  // 4. SMARTPHONE ON ANODIZED MAGSAFE STAND (`web-mixer-island` at (17.4, 0, 1.4))
   // =========================================================================
   const phoneStandGroup = new THREE.Group();
-  phoneStandGroup.position.set(9.5, 0, 5.5);
-  phoneStandGroup.rotation.y = -0.314; // -18 deg inward toward viewer
+  phoneStandGroup.position.set(17.4, 0, 1.4);
+  phoneStandGroup.rotation.y = -0.36; // -20.6 deg inward toward viewer, clear of breadboard
 
   // Soft grounded contact shadow
   const phoneShadow = new THREE.Mesh(

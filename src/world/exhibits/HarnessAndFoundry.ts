@@ -256,9 +256,9 @@ export function createHarnessAndFoundry(): HarnessAndFoundryRig {
   const harnessOverlayGroup = new THREE.Group();
   harnessOverlayGroup.visible = false;
 
-  // Holographic Renode Digital Twin Wireframe Cage right around Hardware Deck (9.5, 0, -3.5)
+  // Holographic Renode Digital Twin Wireframe Cage right around Hardware Deck (5.8, 0, -3.2)
   const renodeCage = new THREE.Group();
-  renodeCage.position.set(9.5, 0, -3.5);
+  renodeCage.position.set(5.8, 0, -3.2);
   renodeCage.rotation.y = -0.175;
 
   const cageWireMat = track(
@@ -325,7 +325,7 @@ export function createHarnessAndFoundry(): HarnessAndFoundryRig {
     new THREE.CatmullRomCurve3([
       new THREE.Vector3(10.2, 4.0, -39.2),
       new THREE.Vector3(11.0, 14.5, -21.0),
-      new THREE.Vector3(9.5, 5.0, -3.5),
+      new THREE.Vector3(5.8, 5.0, -3.2),
     ]),
     new THREE.CatmullRomCurve3([
       new THREE.Vector3(10.2, 4.0, -39.2),
@@ -560,7 +560,7 @@ export function createHarnessAndFoundry(): HarnessAndFoundryRig {
 
   function triggerEffect(effect: string): void {
     const vaultPos = new THREE.Vector3(21, 1.5, 3.5);
-    const deckPos = new THREE.Vector3(9.5, 1.5, -3.5);
+    const deckPos = new THREE.Vector3(5.8, 1.5, -3.2);
     const citadelPos = new THREE.Vector3(0, 2.0, -40);
 
     switch (effect) {
