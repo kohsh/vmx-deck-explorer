@@ -332,10 +332,12 @@ export class WorldEngine {
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
+  private readonly tmpCamDir = new THREE.Vector3();
   private readonly exhibitLookup = new Map<string, ExhibitNode>();
 
   private mode: WorldMode = 'studio';
   private chapter: ChapterId = 1;
+  private tourCloseLaptop = false;
   private elapsed = 0;
   private hoveredExhibitId: string | null = null;
   private hoveredModuleId: string | null = null;
@@ -418,7 +420,7 @@ export class WorldEngine {
       this.canvas.clientWidth > 0 && this.canvas.clientHeight > 0
         ? this.canvas.clientWidth / this.canvas.clientHeight
         : window.innerWidth / Math.max(1, window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(50, aspect, 0.25, 240);
+    this.camera = new THREE.PerspectiveCamera(aspect < 0.85 ? 60 : 50, aspect, 0.25, 240);
     this.controller = new PlayerController(
       this.camera,
       this.canvas,
@@ -1039,8 +1041,8 @@ export class WorldEngine {
 
     const hit = this.raycastPointer(e);
     const handled = this.dispatchHit(hit, false);
-    if (!handled) {
-      // Clicking open 3D space engages Counter-Strike-style FPS mouse look!
+    if (!handled && !window.matchMedia('(pointer: coarse)').matches) {
+      // Clicking open 3D space engages Counter-Strike-style FPS mouse look on desktop
       this.controller.requestPointerLock();
     }
   }
@@ -1131,6 +1133,10 @@ export class WorldEngine {
     this.controller.flyTo(pos, lookAt, durationSec);
   }
 
+  public setTourLaptopClosed(closed: boolean): void {
+    this.tourCloseLaptop = closed;
+  }
+
   public getPlayerPosition(): Vec3Tuple {
     return this.controller.getPosition();
   }
@@ -1139,7 +1145,9 @@ export class WorldEngine {
     const parent = this.canvas.parentElement;
     const width = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
     const height = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    this.camera.aspect = aspect;
+    this.camera.fov = aspect < 0.85 ? 60 : 50;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
   }
@@ -1219,11 +1227,44 @@ export class WorldEngine {
       : 0;
     this.benchLight.intensity = this.chapter === 3 ? 18 : 10;
 
-    // 3. Update progressive chapter rigs
-    this.deskRig.update(safeDt, this.elapsed, snap, this.mode, this.chapter);
+    // 3. Update progressive chapter rigs & compute automatic laptop lid sightline closing
+    let shouldCloseLid = false;
+    if (this.activeScreenDrag?.screen !== 'laptop') {
+      if (
+        this.tourCloseLaptop ||
+        this.chapter === 3 ||
+        (this.chapter === 4 && this.mode !== 'studio') ||
+        playerPos.z < -2.6
+      ) {
+        shouldCloseLid = true;
+      } else {
+        this.camera.getWorldDirection(this.tmpCamDir);
+        if (this.tmpCamDir.z < -0.25) {
+          const t = (-6.5 - playerPos.z) / this.tmpCamDir.z;
+          if (t > 0 && t < 36) {
+            const hitX = playerPos.x + this.tmpCamDir.x * t;
+            const hitY = playerPos.y + this.tmpCamDir.y * t;
+            if (
+              Math.abs(hitX) < 6.4 &&
+              hitY > 0.6 &&
+              hitY < 7.8 &&
+              (playerPos.z < 5.5 ||
+                this.chapter >= 4 ||
+                this.nearExhibitId === 'vmx-pavilion' ||
+                this.nearExhibitId === 'embr-pavilion' ||
+                this.nearExhibitId === 'harness-citadel')
+            ) {
+              shouldCloseLid = true;
+            }
+          }
+        }
+      }
+    }
+
+    this.deskRig.update(safeDt, this.elapsed, snap, this.mode, this.chapter, shouldCloseLid);
     this.deckRig.update(safeDt, this.elapsed, snap, this.chapter);
     this.webRig.update(safeDt, this.elapsed, snap, this.chapter);
-    this.moduleStackRig.update(safeDt, this.elapsed, this.chapter >= 3);
+    this.moduleStackRig.update(safeDt, this.elapsed, this.chapter === 3);
 
     // Chapter 4 ecosystem exhibits (VMX/Embr Pavilions, Grand Library, Verification Citadel/Renode/Foundry)
     this.pavilionsRig.group.visible = showEcosystem;

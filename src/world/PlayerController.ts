@@ -65,6 +65,8 @@ export class PlayerController {
   private lastPointerX = 0;
   private lastPointerY = 0;
   private dragDistance = 0;
+  private activeTouchCount = 0;
+  private lastPinchDistance: number | null = null;
   private readonly onLockChange?: (locked: boolean) => void;
   private wheelInterceptor?: (e: WheelEvent) => boolean;
   private pointerDownInterceptor?: (e: PointerEvent) => boolean;
@@ -85,6 +87,9 @@ export class PlayerController {
   private readonly onPointerLockChangeBound: () => void;
   private readonly onWheelBound: (e: WheelEvent) => void;
   private readonly onContextMenuBound: (e: MouseEvent) => void;
+  private readonly onTouchStartBound: (e: TouchEvent) => void;
+  private readonly onTouchMoveBound: (e: TouchEvent) => void;
+  private readonly onTouchEndBound: (e: TouchEvent) => void;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -116,6 +121,9 @@ export class PlayerController {
     this.onPointerLockChangeBound = () => this.handlePointerLockChange();
     this.onWheelBound = (e) => this.handleWheel(e);
     this.onContextMenuBound = (e) => e.preventDefault();
+    this.onTouchStartBound = (e) => this.handleTouchStart(e);
+    this.onTouchMoveBound = (e) => this.handleTouchMove(e);
+    this.onTouchEndBound = (e) => this.handleTouchEnd(e);
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
@@ -126,6 +134,10 @@ export class PlayerController {
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
     this.domElement.addEventListener('wheel', this.onWheelBound, { passive: false });
     this.domElement.addEventListener('contextmenu', this.onContextMenuBound);
+    this.domElement.addEventListener('touchstart', this.onTouchStartBound, { passive: true });
+    this.domElement.addEventListener('touchmove', this.onTouchMoveBound, { passive: false });
+    this.domElement.addEventListener('touchend', this.onTouchEndBound, { passive: true });
+    this.domElement.addEventListener('touchcancel', this.onTouchEndBound, { passive: true });
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -172,6 +184,8 @@ export class PlayerController {
   private handleBlur(): void {
     this.keys.clear();
     this.pointerDown = false;
+    this.activeTouchCount = 0;
+    this.lastPinchDistance = null;
   }
 
   private handlePointerLockChange(): void {
@@ -212,6 +226,10 @@ export class PlayerController {
 
   private handlePointerDown(e: PointerEvent): void {
     if (this.pointerLocked) return;
+    if (this.activeTouchCount >= 2) {
+      this.pointerDown = false;
+      return;
+    }
     if (e.button !== 0 && e.button !== 2) return;
     if (e.button === 0 && this.pointerDownInterceptor && this.pointerDownInterceptor(e)) {
       this.pointerDown = false;
@@ -237,6 +255,11 @@ export class PlayerController {
       return;
     }
 
+    if (this.activeTouchCount >= 2) {
+      this.pointerDown = false;
+      return;
+    }
+
     if (!this.pointerDown) return;
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
@@ -255,6 +278,55 @@ export class PlayerController {
 
   private handlePointerUp(): void {
     this.pointerDown = false;
+  }
+
+  private getPinchDistance(touches: TouchList): number {
+    const dx = touches[0].clientX - touches[1].clientX;
+    const dy = touches[0].clientY - touches[1].clientY;
+    return Math.hypot(dx, dy);
+  }
+
+  private handleTouchStart(e: TouchEvent): void {
+    this.activeTouchCount = e.touches.length;
+    if (e.touches.length >= 2) {
+      this.pointerDown = false;
+      this.dragDistance = DRAG_THRESHOLD_PX;
+      this.lastPinchDistance = this.getPinchDistance(e.touches);
+      this.flight = null;
+    } else {
+      this.lastPinchDistance = null;
+    }
+  }
+
+  private handleTouchMove(e: TouchEvent): void {
+    this.activeTouchCount = e.touches.length;
+    if (e.cancelable) {
+      e.preventDefault();
+    }
+    if (e.touches.length >= 2) {
+      this.pointerDown = false;
+      const dist = this.getPinchDistance(e.touches);
+      if (this.lastPinchDistance !== null) {
+        const clampedDelta = clamp(dist - this.lastPinchDistance, -120, 120);
+        this.flight = null;
+        this.wheelImpulse += clampedDelta * 0.055;
+      }
+      this.lastPinchDistance = dist;
+    } else {
+      this.lastPinchDistance = null;
+    }
+  }
+
+  private handleTouchEnd(e: TouchEvent): void {
+    this.activeTouchCount = e.touches.length;
+    if (e.touches.length >= 2) {
+      this.lastPinchDistance = this.getPinchDistance(e.touches);
+    } else {
+      this.lastPinchDistance = null;
+      if (e.touches.length === 0) {
+        this.pointerDown = false;
+      }
+    }
   }
 
   public setWheelInterceptor(fn?: (e: WheelEvent) => boolean): void {
@@ -410,5 +482,9 @@ export class PlayerController {
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     this.domElement.removeEventListener('wheel', this.onWheelBound);
     this.domElement.removeEventListener('contextmenu', this.onContextMenuBound);
+    this.domElement.removeEventListener('touchstart', this.onTouchStartBound);
+    this.domElement.removeEventListener('touchmove', this.onTouchMoveBound);
+    this.domElement.removeEventListener('touchend', this.onTouchEndBound);
+    this.domElement.removeEventListener('touchcancel', this.onTouchEndBound);
   }
 }

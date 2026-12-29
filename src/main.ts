@@ -251,6 +251,17 @@ function bootstrap(): void {
     }
   };
 
+  const shouldCloseLidForExhibit = (exhibitId: string, chapter: ChapterId): boolean => {
+    if (exhibitId === 'macbook-host') return false;
+    if (chapter >= 3) return true;
+    return (
+      exhibitId === 'usb-wire-bridge' ||
+      exhibitId === 'vmx-pavilion' ||
+      exhibitId === 'embr-pavilion' ||
+      exhibitId === 'harness-citadel'
+    );
+  };
+
   const stageMission = (snap: StorySnapshot, forceCamera = false): void => {
     const isStoryOrTitle = snap.mode !== 'sandbox';
     hud.setStoryModeActive(isStoryOrTitle);
@@ -260,12 +271,16 @@ function bootstrap(): void {
     }
 
     if (snap.mode === 'title') {
+      world.setTourLaptopClosed(false);
       world.setStoryWaypoint(null);
       lastStagedMissionId = null;
       return;
     }
 
     if (snap.mode === 'sandbox' || snap.allMissionsComplete) {
+      if (!activeTrack) {
+        world.setTourLaptopClosed(false);
+      }
       world.setStoryWaypoint(null);
       lastStagedMissionId = null;
       return;
@@ -273,6 +288,7 @@ function bootstrap(): void {
 
     const m = snap.mission;
     const isNewMission = lastStagedMissionId !== m.id;
+    world.setTourLaptopClosed(shouldCloseLidForExhibit(m.waypointExhibitId, m.chapter));
     if (isNewMission || forceCamera) {
       lastStagedMissionId = m.id;
       applyChapter(m.chapter, false);
@@ -394,6 +410,7 @@ function bootstrap(): void {
     if (stop.worldMode !== currentMode) {
       applyMode(stop.worldMode, false);
     }
+    world.setTourLaptopClosed(stop.exhibitId !== 'macbook-host');
     world.flyToExhibit(stop.exhibitId);
     hud.setActiveTrack(activeTrack, activeStopIndex);
     inspector.open(stop.exhibitId, deck.getSnapshot());
@@ -413,6 +430,7 @@ function bootstrap(): void {
   const stopTrack = (): void => {
     activeTrack = null;
     activeStopIndex = 0;
+    world.setTourLaptopClosed(false);
     hud.setActiveTrack(null, 0);
   };
 

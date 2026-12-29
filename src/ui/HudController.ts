@@ -397,6 +397,11 @@ export class HudController {
     this.hoverTooltip = this.container.querySelector<HTMLDivElement>('[data-ref="hover-tooltip"]')!;
     this.nearPrompt = this.container.querySelector<HTMLDivElement>('[data-ref="near-prompt"]')!;
     this.toastEl = this.container.querySelector<HTMLDivElement>('[data-ref="toast"]')!;
+
+    if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+      this.deckWidget.classList.add('collapsed');
+      this.deckCollapseBtn.textContent = '+';
+    }
   }
 
   private bindEvents(): void {
@@ -782,6 +787,8 @@ export class HudController {
   }
 
   public setStoryModeActive(active: boolean): void {
+    this.container.classList.toggle('story-mode-active', active);
+    this.deckWidget.classList.toggle('story-mode-active', active);
     if (this.storyModeActive === active) return;
     this.storyModeActive = active;
     if (active) {

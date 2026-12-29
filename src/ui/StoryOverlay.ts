@@ -122,6 +122,7 @@ export class StoryOverlay {
   private missionLogOpen = false;
   private modalTab: ModalTab = 'missions';
   private dialogueCollapsed = false;
+  private trackerCollapsed = typeof window !== 'undefined' && window.innerWidth <= 768;
   private lastSig = '';
   private lastDistanceText = '';
   private lastDistanceAtTarget = false;
@@ -183,6 +184,7 @@ export class StoryOverlay {
       this.missionLogOpen ? '1' : '0',
       this.modalTab,
       this.dialogueCollapsed ? '1' : '0',
+      this.trackerCollapsed ? '1' : '0',
       this.achievementSnap.unlockedCount,
       this.achievementSnap.unlockedIds.join(','),
     ].join('|');
@@ -387,6 +389,12 @@ export class StoryOverlay {
           this.render(this.lastSnapshot, this.lastDistanceMeters);
         }
         break;
+      case 'toggle-tracker':
+        this.trackerCollapsed = !this.trackerCollapsed;
+        if (this.lastSnapshot) {
+          this.render(this.lastSnapshot, this.lastDistanceMeters);
+        }
+        break;
       default:
         break;
     }
@@ -493,7 +501,7 @@ export class StoryOverlay {
             ${resetTitleBtn}
           </div>
 
-          <div class="story-title-legend">
+          <div class="story-title-legend story-title-legend-desktop">
             <span><span class="kbd-chip">WASD</span> Move</span>
             <span class="story-legend-sep">·</span>
             <span>Click Scene / <span class="kbd-chip">F</span> for FPS Mouse Look</span>
@@ -501,6 +509,14 @@ export class StoryOverlay {
             <span><span class="kbd-chip">Esc</span> Release Cursor</span>
             <span class="story-legend-sep">·</span>
             <span><span class="kbd-chip">J</span> Mission Log &amp; Achievements</span>
+          </div>
+
+          <div class="story-title-legend story-title-legend-mobile" aria-label="Touch controls">
+            <span>Drag to Look</span>
+            <span class="story-legend-sep">·</span>
+            <span>Pinch to Zoom</span>
+            <span class="story-legend-sep">·</span>
+            <span>Tap to Interact</span>
           </div>
         </div>
       </div>
@@ -534,6 +550,40 @@ export class StoryOverlay {
     const completedCount = snap.completedMissions.length;
     const progressPct = Math.min(100, Math.round((completedCount / totalMissions) * 100));
     const distInfo = formatDistanceLabel(distanceMeters);
+    const doneObjCount = mission.objectives.filter((obj) => completedObjSet.has(obj.id)).length;
+
+    if (this.trackerCollapsed) {
+      return `
+        <aside class="story-tracker story-tracker-collapsed" aria-label="Active Mission Tracker">
+          <button
+            type="button"
+            class="story-tracker-pill-toggle"
+            data-story-action="toggle-tracker"
+            aria-expanded="false"
+            title="Expand mission objectives"
+          >
+            <span class="story-tracker-pill-code mono">M${mission.number}/${totalMissions}</span>
+            <span class="story-tracker-pill-sep" aria-hidden="true">·</span>
+            <span class="story-tracker-pill-title">${escapeHtml(mission.title)}</span>
+            <span class="story-tracker-pill-count mono">${doneObjCount}/${mission.objectives.length}</span>
+            <span class="story-tracker-pill-caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="story-tracker-pill-right">
+            <span
+              class="story-distance-pill ${distInfo.atTarget ? 'at-target' : ''}"
+              data-story-distance
+              ${distInfo.visible ? '' : 'hidden'}
+            >${escapeHtml(distInfo.text)}</span>
+            <button
+              type="button"
+              class="story-mini-btn story-mini-accent"
+              data-story-action="fly-to-waypoint"
+              title="Smoothly guide camera to active waypoint"
+            >Guide</button>
+          </div>
+        </aside>
+      `;
+    }
 
     const objectivesHtml = mission.objectives
       .map((obj) => {
@@ -563,6 +613,14 @@ export class StoryOverlay {
               data-story-distance
               ${distInfo.visible ? '' : 'hidden'}
             >${escapeHtml(distInfo.text)}</span>
+            <button
+              type="button"
+              class="story-collapse-btn story-tracker-collapse-btn"
+              data-story-action="toggle-tracker"
+              aria-expanded="true"
+              aria-label="Collapse Mission Tracker"
+              title="Collapse Mission Tracker"
+            >▴</button>
           </div>
         </div>
 

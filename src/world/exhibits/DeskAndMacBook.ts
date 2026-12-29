@@ -31,7 +31,8 @@ export interface DeskAndMacBookRig {
     elapsed: number,
     snap: VirtualDeckSnapshot,
     mode: WorldMode,
-    chapter: ChapterId
+    chapter: ChapterId,
+    shouldCloseLid?: boolean
   ) => void;
   dispose: () => void;
 }
@@ -1207,6 +1208,7 @@ export function createDeskAndMacBook(
   const LAPTOP_D = 7.4;
   const LAPTOP_BASE_TOP_Y = 0.49; // Base bottom at 0.07, top at 0.49 (H = 0.42), port center y = 0.25
   const LAPTOP_LID_OPEN_ANGLE = -0.31416; // 108° ergonomic viewing angle (90° + 18°)
+  const LAPTOP_LID_CLOSED_ANGLE = Math.PI * 0.5 - 0.035; // ~88° forward onto keyboard with gasket clearance
 
   const laptopAnchorGroup = new THREE.Group();
   laptopAnchorGroup.name = 'LaptopAnchorGroup';
@@ -2528,19 +2530,46 @@ export function createDeskAndMacBook(
   // =========================================================================
   const targetDellLedColor = new THREE.Color();
   let boothsReveal = 0;
+  let lidCloseFactor = 0;
 
   function update(
     dt: number,
     elapsed: number,
     snap: VirtualDeckSnapshot,
     mode: WorldMode,
-    chapter: ChapterId
+    chapter: ChapterId,
+    shouldCloseLid = false
   ): void {
     // 1. Live MacBook / Dell XPS & Smartphone screen canvas refreshes
     macTexture.needsUpdate = true;
     phoneTexture.needsUpdate = true;
 
     const lerpRate = 1 - Math.exp(-5.5 * dt);
+
+    // 1b. Smoothly hinge the laptop lid open/closed for clear rear sightlines
+    lidCloseFactor = THREE.MathUtils.lerp(
+      lidCloseFactor,
+      shouldCloseLid ? 1 : 0,
+      1 - Math.exp(-4.6 * dt)
+    );
+    const lidAngle = THREE.MathUtils.lerp(
+      LAPTOP_LID_OPEN_ANGLE,
+      LAPTOP_LID_CLOSED_ANGLE,
+      lidCloseFactor
+    );
+    macLidPivot.rotation.x = lidAngle;
+    dellLidPivot.rotation.x = lidAngle;
+
+    const brightness = THREE.MathUtils.clamp(
+      1 - Math.max(0, (lidCloseFactor - 0.55) / 0.45) * 0.92,
+      0.08,
+      1
+    );
+    liveScreenMat.color.setRGB(brightness, brightness, brightness);
+
+    const screenInteractive = lidCloseFactor > 0.35 ? null : 'laptop';
+    macScreen.userData.interactiveScreen = screenInteractive;
+    dellScreen.userData.interactiveScreen = screenInteractive;
 
     // 2. Progressive chapter unveils: campus floor (Ch 3+), inlays (Ch 4), booths (Ch 2+)
     campusExtensionGroup.visible = chapter >= 3;
