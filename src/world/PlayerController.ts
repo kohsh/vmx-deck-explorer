@@ -1,0 +1,336 @@
+import * as THREE from 'three';
+import type { Vec3Tuple } from '../types.ts';
+
+interface FlightState {
+  startPos: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  startYaw: number;
+  startPitch: number;
+  targetYaw: number;
+  targetPitch: number;
+  duration: number;
+  elapsed: number;
+}
+
+const WORLD_BOUNDS_XZ = 65;
+const MIN_Y = 2.2;
+const MAX_Y = 45;
+const MIN_PITCH = -Math.PI * 0.44;
+const MAX_PITCH = Math.PI * 0.42;
+const BASE_SPEED = 18;
+const SPRINT_MULTIPLIER = 2.2;
+const DRAG_THRESHOLD_PX = 6;
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function normalizeAngleDelta(from: number, to: number): number {
+  let delta = (to - from) % (Math.PI * 2);
+  if (delta > Math.PI) delta -= Math.PI * 2;
+  if (delta < -Math.PI) delta += Math.PI * 2;
+  return delta;
+}
+
+function computeYawPitchFromLook(
+  pos: THREE.Vector3,
+  lookAt: THREE.Vector3
+): { yaw: number; pitch: number } {
+  const dir = lookAt.clone().sub(pos);
+  const horizLen = Math.hypot(dir.x, dir.z);
+  const yaw = Math.atan2(-dir.x, -dir.z);
+  const pitch = clamp(Math.atan2(dir.y, Math.max(horizLen, 1e-4)), MIN_PITCH, MAX_PITCH);
+  return { yaw, pitch };
+}
+
+function isEditableElement(el: Element | null): boolean {
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return el instanceof HTMLElement && el.isContentEditable;
+}
+
+export class PlayerController {
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly domElement: HTMLElement;
+
+  private yaw = 0;
+  private pitch = 0;
+  private readonly velocity = new THREE.Vector3();
+  private wheelImpulse = 0;
+
+  private readonly keys = new Set<string>();
+  private pointerDown = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  private dragDistance = 0;
+
+  private flight: FlightState | null = null;
+
+  private readonly forwardVec = new THREE.Vector3();
+  private readonly rightVec = new THREE.Vector3();
+  private readonly wishDir = new THREE.Vector3();
+  private readonly viewForward = new THREE.Vector3();
+
+  private readonly onKeyDownBound: (e: KeyboardEvent) => void;
+  private readonly onKeyUpBound: (e: KeyboardEvent) => void;
+  private readonly onBlurBound: () => void;
+  private readonly onPointerDownBound: (e: PointerEvent) => void;
+  private readonly onPointerMoveBound: (e: PointerEvent) => void;
+  private readonly onPointerUpBound: () => void;
+  private readonly onWheelBound: (e: WheelEvent) => void;
+  private readonly onContextMenuBound: (e: MouseEvent) => void;
+
+  constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
+    this.camera = camera;
+    this.domElement = domElement;
+
+    this.camera.rotation.order = 'YXZ';
+    this.camera.position.set(0, 14, 34);
+    const initial = computeYawPitchFromLook(
+      this.camera.position,
+      new THREE.Vector3(0, 3, -4)
+    );
+    this.yaw = initial.yaw;
+    this.pitch = initial.pitch;
+    this.applyOrientation();
+
+    this.onKeyDownBound = (e) => this.handleKeyDown(e);
+    this.onKeyUpBound = (e) => this.handleKeyUp(e);
+    this.onBlurBound = () => this.handleBlur();
+    this.onPointerDownBound = (e) => this.handlePointerDown(e);
+    this.onPointerMoveBound = (e) => this.handlePointerMove(e);
+    this.onPointerUpBound = () => this.handlePointerUp();
+    this.onWheelBound = (e) => this.handleWheel(e);
+    this.onContextMenuBound = (e) => e.preventDefault();
+
+    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    window.addEventListener('blur', this.onBlurBound);
+    this.domElement.addEventListener('pointerdown', this.onPointerDownBound);
+    window.addEventListener('pointermove', this.onPointerMoveBound);
+    window.addEventListener('pointerup', this.onPointerUpBound);
+    this.domElement.addEventListener('wheel', this.onWheelBound, { passive: false });
+    this.domElement.addEventListener('contextmenu', this.onContextMenuBound);
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (isEditableElement(document.activeElement)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    const code = e.code;
+    if (
+      code === 'KeyW' ||
+      code === 'KeyA' ||
+      code === 'KeyS' ||
+      code === 'KeyD' ||
+      code === 'KeyQ' ||
+      code === 'KeyE' ||
+      code === 'KeyC' ||
+      code === 'Space' ||
+      code === 'ArrowUp' ||
+      code === 'ArrowDown' ||
+      code === 'ArrowLeft' ||
+      code === 'ArrowRight' ||
+      code === 'ShiftLeft' ||
+      code === 'ShiftRight'
+    ) {
+      if (
+        code === 'Space' ||
+        code === 'ArrowUp' ||
+        code === 'ArrowDown' ||
+        code === 'ArrowLeft' ||
+        code === 'ArrowRight'
+      ) {
+        e.preventDefault();
+      }
+      this.keys.add(code);
+      if (code !== 'ShiftLeft' && code !== 'ShiftRight') {
+        this.flight = null;
+      }
+    }
+  }
+
+  private handleKeyUp(e: KeyboardEvent): void {
+    this.keys.delete(e.code);
+  }
+
+  private handleBlur(): void {
+    this.keys.clear();
+    this.pointerDown = false;
+  }
+
+  private handlePointerDown(e: PointerEvent): void {
+    if (e.button !== 0 && e.button !== 2) return;
+    this.pointerDown = true;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+    this.dragDistance = 0;
+  }
+
+  private handlePointerMove(e: PointerEvent): void {
+    if (!this.pointerDown) return;
+    const dx = e.clientX - this.lastPointerX;
+    const dy = e.clientY - this.lastPointerY;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+    this.dragDistance += Math.hypot(dx, dy);
+
+    if (this.dragDistance >= 2) {
+      this.flight = null;
+    }
+
+    const sensitivity = 0.0042;
+    this.yaw -= dx * sensitivity;
+    this.pitch = clamp(this.pitch - dy * sensitivity * 0.92, MIN_PITCH, MAX_PITCH);
+  }
+
+  private handlePointerUp(): void {
+    this.pointerDown = false;
+  }
+
+  private handleWheel(e: WheelEvent): void {
+    e.preventDefault();
+    this.flight = null;
+    const clampedDelta = clamp(e.deltaY, -160, 160);
+    this.wheelImpulse -= clampedDelta * 0.045;
+  }
+
+  public isDragging(): boolean {
+    return this.dragDistance >= DRAG_THRESHOLD_PX;
+  }
+
+  public isPointerActive(): boolean {
+    return this.pointerDown;
+  }
+
+  public flyTo(pos: Vec3Tuple, lookAt: Vec3Tuple, durationSec = 1.25): void {
+    const targetPos = new THREE.Vector3(
+      clamp(pos.x, -WORLD_BOUNDS_XZ, WORLD_BOUNDS_XZ),
+      clamp(pos.y, MIN_Y, MAX_Y),
+      clamp(pos.z, -WORLD_BOUNDS_XZ, WORLD_BOUNDS_XZ)
+    );
+    const lookVec = new THREE.Vector3(lookAt.x, lookAt.y, lookAt.z);
+    const angles = computeYawPitchFromLook(targetPos, lookVec);
+
+    this.velocity.set(0, 0, 0);
+    this.wheelImpulse = 0;
+
+    this.flight = {
+      startPos: this.camera.position.clone(),
+      targetPos,
+      startYaw: this.yaw,
+      startPitch: this.pitch,
+      targetYaw: this.yaw + normalizeAngleDelta(this.yaw, angles.yaw),
+      targetPitch: angles.pitch,
+      duration: Math.max(0.2, durationSec),
+      elapsed: 0,
+    };
+  }
+
+  public getPosition(): Vec3Tuple {
+    return {
+      x: this.camera.position.x,
+      y: this.camera.position.y,
+      z: this.camera.position.z,
+    };
+  }
+
+  public update(dt: number): void {
+    const safeDt = Math.min(dt, 0.05);
+
+    if (this.flight) {
+      this.flight.elapsed += safeDt;
+      const rawT = clamp(this.flight.elapsed / this.flight.duration, 0, 1);
+      const eased =
+        rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+
+      this.camera.position.lerpVectors(
+        this.flight.startPos,
+        this.flight.targetPos,
+        eased
+      );
+      this.yaw = THREE.MathUtils.lerp(this.flight.startYaw, this.flight.targetYaw, eased);
+      this.pitch = THREE.MathUtils.lerp(
+        this.flight.startPitch,
+        this.flight.targetPitch,
+        eased
+      );
+      this.applyOrientation();
+
+      if (rawT >= 1) {
+        this.flight = null;
+      }
+      return;
+    }
+
+    const forwardInput =
+      (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+      (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+    const strafeInput =
+      (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
+      (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+    const verticalInput =
+      (this.keys.has('KeyE') || this.keys.has('Space') ? 1 : 0) -
+      (this.keys.has('KeyQ') || this.keys.has('KeyC') ? 1 : 0);
+
+    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const speed = BASE_SPEED * (sprinting ? SPRINT_MULTIPLIER : 1);
+
+    this.forwardVec.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
+    this.rightVec.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
+
+    this.wishDir.set(0, 0, 0);
+    this.wishDir.addScaledVector(this.forwardVec, forwardInput);
+    this.wishDir.addScaledVector(this.rightVec, strafeInput);
+    if (this.wishDir.lengthSq() > 1) {
+      this.wishDir.normalize();
+    }
+    this.wishDir.y = verticalInput * 0.85;
+    this.wishDir.multiplyScalar(speed);
+
+    // Smooth wheel dolly along view ray
+    if (Math.abs(this.wheelImpulse) > 0.001) {
+      this.camera.getWorldDirection(this.viewForward);
+      this.wishDir.addScaledVector(this.viewForward, this.wheelImpulse * 8.5);
+      this.wheelImpulse *= Math.exp(-10 * safeDt);
+    } else {
+      this.wheelImpulse = 0;
+    }
+
+    const damping = 1 - Math.exp(-9.5 * safeDt);
+    this.velocity.lerp(this.wishDir, damping);
+
+    this.camera.position.addScaledVector(this.velocity, safeDt);
+    this.camera.position.x = clamp(
+      this.camera.position.x,
+      -WORLD_BOUNDS_XZ,
+      WORLD_BOUNDS_XZ
+    );
+    this.camera.position.z = clamp(
+      this.camera.position.z,
+      -WORLD_BOUNDS_XZ,
+      WORLD_BOUNDS_XZ
+    );
+    this.camera.position.y = clamp(this.camera.position.y, MIN_Y, MAX_Y);
+
+    this.applyOrientation();
+  }
+
+  private applyOrientation(): void {
+    this.camera.rotation.y = this.yaw;
+    this.camera.rotation.x = this.pitch;
+    this.camera.rotation.z = 0;
+  }
+
+  public dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    window.removeEventListener('blur', this.onBlurBound);
+    this.domElement.removeEventListener('pointerdown', this.onPointerDownBound);
+    window.removeEventListener('pointermove', this.onPointerMoveBound);
+    window.removeEventListener('pointerup', this.onPointerUpBound);
+    this.domElement.removeEventListener('wheel', this.onWheelBound);
+    this.domElement.removeEventListener('contextmenu', this.onContextMenuBound);
+  }
+}
