@@ -252,14 +252,7 @@ function bootstrap(): void {
   };
 
   const shouldCloseLidForExhibit = (exhibitId: string, chapter: ChapterId): boolean => {
-    if (exhibitId === 'macbook-host') return false;
-    if (chapter >= 3) return true;
-    return (
-      exhibitId === 'usb-wire-bridge' ||
-      exhibitId === 'vmx-pavilion' ||
-      exhibitId === 'embr-pavilion' ||
-      exhibitId === 'harness-citadel'
-    );
+    return chapter >= 3 && exhibitId !== 'macbook-host';
   };
 
   const stageMission = (snap: StorySnapshot, forceCamera = false): void => {

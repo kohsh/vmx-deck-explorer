@@ -1227,9 +1227,9 @@ export class WorldEngine {
       : 0;
     this.benchLight.intensity = this.chapter === 3 ? 18 : 10;
 
-    // 3. Update progressive chapter rigs & compute automatic laptop lid sightline closing
+    // 3. Update progressive chapter rigs & compute automatic laptop lid sightline closing (Chapters 3 & 4 only)
     let shouldCloseLid = false;
-    if (this.activeScreenDrag?.screen !== 'laptop') {
+    if (this.chapter >= 3 && this.activeScreenDrag?.screen !== 'laptop') {
       if (
         this.tourCloseLaptop ||
         this.chapter === 3 ||
