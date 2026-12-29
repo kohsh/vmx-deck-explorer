@@ -1004,12 +1004,12 @@ export function createHardwareDeckBench(
 
   // =========================================================================
   // 1. DUAL 30-ROW (400 TIE-POINT) SIDE-BY-SIDE BREADBOARDS (`hardware-deck`)
-  //    Centered at (5.8, 0, -3.2), gently angled rotation.y = -0.10
+  //    Centered at (13.0, 0, -2.6), gently angled rotation.y = -0.14
   // =========================================================================
   const deckGroup = new THREE.Group();
   deckGroup.name = 'HardwareDeckBench';
-  deckGroup.position.set(5.8, 0, -3.2);
-  deckGroup.rotation.y = -0.1;
+  deckGroup.position.set(13.0, 0, -2.6);
+  deckGroup.rotation.y = -0.14;
 
   // Soft contact shadow directly on the charcoal desk mat
   const contactShadowTex = track(createContactShadowTexture());
@@ -2518,9 +2518,9 @@ export function createHardwareDeckBench(
     return conn;
   };
 
-  // Laptop end connector — seated flush at (-6.244, 0.25, -6.363) exiting along (+0.9713, 0, -0.2377)
-  const LAPTOP_PORT_POS = new THREE.Vector3(-6.244, 0.25, -6.363);
-  const LAPTOP_PORT_DIR = new THREE.Vector3(0.9713, 0, -0.2377).normalize();
+  // Laptop end connector — seated flush at right side of centered Laptop (5.30, 0.25, -4.65)
+  const LAPTOP_PORT_POS = new THREE.Vector3(5.3, 0.25, -4.65);
+  const LAPTOP_PORT_DIR = new THREE.Vector3(1, 0, 0);
   const LAPTOP_PLUG_LEN = 0.65;
 
   const laptopPlug = createUsbConnectorAssembly(1.0);
@@ -2637,9 +2637,9 @@ export function createHardwareDeckBench(
       [
         lapExit,
         lapLead,
-        new THREE.Vector3(-3.1, 0.145, -7.65),
-        new THREE.Vector3(0.2, 0.145, -8.55),
-        new THREE.Vector3(2.9, 0.15, -8.65),
+        new THREE.Vector3(7.4, 0.145, -6.0),
+        new THREE.Vector3(8.9, 0.145, -7.6),
+        new THREE.Vector3(10.3, 0.15, -8.2),
         mcuApproach,
         mcuExit,
       ],
@@ -2705,7 +2705,7 @@ export function createHardwareDeckBench(
   );
   const bootloaderVaultGroup = new THREE.Group();
   bootloaderVaultGroup.name = 'BootloaderVaultGroup';
-  bootloaderVaultGroup.position.set(25.0, 0, -5.0);
+  bootloaderVaultGroup.position.set(24.5, 0, -4.8);
   bootloaderVaultGroup.visible = false;
 
   const vaultBase = new THREE.Mesh(

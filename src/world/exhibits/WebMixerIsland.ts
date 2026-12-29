@@ -130,10 +130,10 @@ export function createWebMixerIsland(maxAnisotropy = 4): WebMixerIslandRig {
   };
 
   // =========================================================================
-  // 1. CHAPTER 2+ WIRELESS OVERLAYS ANCHORED AROUND DESK PHONE (17.4, 0, 1.4)
+  // 1. CHAPTER 2+ WIRELESS OVERLAYS ANCHORED AROUND DESK PHONE (-13.4, 0, 0.4)
   // =========================================================================
   const phoneAnchor = new THREE.Group();
-  phoneAnchor.position.set(17.4, 0, 1.4);
+  phoneAnchor.position.set(-13.4, 0, 0.4);
 
   // Subtle glowing wireless aura ring around the MagSafe phone stand base
   const auraRing = new THREE.Mesh(
@@ -265,10 +265,10 @@ export function createWebMixerIsland(maxAnisotropy = 4): WebMixerIslandRig {
   // 2. ENCRYPTED X25519 + XChaCha20-Poly1305 BEAM (Laptop <-> Desk Phone)
   // =========================================================================
   const beamCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-11.0, 2.6, -3.5),
-    new THREE.Vector3(-1.5, 7.6, -1.0),
-    new THREE.Vector3(8.5, 7.0, 0.8),
-    new THREE.Vector3(17.4, 2.5, 1.4),
+    new THREE.Vector3(0.0, 2.8, -3.0),
+    new THREE.Vector3(-4.6, 6.8, -1.6),
+    new THREE.Vector3(-9.4, 6.2, -0.4),
+    new THREE.Vector3(-13.4, 2.5, 0.4),
   ]);
 
   const beamMat = track(

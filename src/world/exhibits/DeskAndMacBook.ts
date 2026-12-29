@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import type { ChapterId, VirtualDeckSnapshot, WorldMode } from '../../types.ts';
 
 export const LAPTOP_USBC_PORT = {
-  x: -6.244,
+  x: 5.3,
   y: 0.25,
-  z: -6.363,
-  nx: 0.9713,
+  z: -4.65,
+  nx: 1,
   ny: 0,
-  nz: -0.2377,
+  nz: 0,
 } as const;
 
 export const LAPTOP_USBC_WORLD_PORT = LAPTOP_USBC_PORT;
@@ -1175,11 +1175,11 @@ export function createDeskAndMacBook(
     })
   );
   const pathways: [THREE.Vector3, THREE.Vector3][] = [
-    [new THREE.Vector3(-11, 0.04, -3.5), new THREE.Vector3(-21, 0.04, 6)],
-    [new THREE.Vector3(-11, 0.04, -3.5), new THREE.Vector3(-16, 0.04, -26)],
-    [new THREE.Vector3(5.8, 0.04, -3.2), new THREE.Vector3(25.0, 0.04, -5.0)],
-    [new THREE.Vector3(5.8, 0.04, -3.2), new THREE.Vector3(16, 0.04, -26)],
-    [new THREE.Vector3(-11, 0.04, -3.5), new THREE.Vector3(-10, 0.04, 24)],
+    [new THREE.Vector3(0, 0.04, -3.0), new THREE.Vector3(-23.5, 0.04, 4.5)],
+    [new THREE.Vector3(0, 0.04, -3.0), new THREE.Vector3(-16, 0.04, -26)],
+    [new THREE.Vector3(13.0, 0.04, -2.6), new THREE.Vector3(24.5, 0.04, -4.8)],
+    [new THREE.Vector3(13.0, 0.04, -2.6), new THREE.Vector3(16, 0.04, -26)],
+    [new THREE.Vector3(0, 0.04, -3.0), new THREE.Vector3(-10, 0.04, 24)],
     [new THREE.Vector3(-16, 0.04, -26), new THREE.Vector3(0, 0.04, -40)],
     [new THREE.Vector3(16, 0.04, -26), new THREE.Vector3(0, 0.04, -40)],
   ];
@@ -1210,8 +1210,8 @@ export function createDeskAndMacBook(
 
   const laptopAnchorGroup = new THREE.Group();
   laptopAnchorGroup.name = 'LaptopAnchorGroup';
-  laptopAnchorGroup.position.set(-11, 0, -3.5);
-  laptopAnchorGroup.rotation.y = 0.24; // Exact anchor matching LAPTOP_USBC_PORT
+  laptopAnchorGroup.position.set(0, 0, -3.0);
+  laptopAnchorGroup.rotation.y = 0; // Centered hero laptop matching LAPTOP_USBC_PORT
 
   // Shared soft contact shadow directly on the charcoal desk mat
   const laptopShadow = new THREE.Mesh(
@@ -2149,11 +2149,11 @@ export function createDeskAndMacBook(
   group.add(laptopAnchorGroup);
 
   // =========================================================================
-  // 4. SMARTPHONE ON ANODIZED MAGSAFE STAND (`web-mixer-island` at (17.4, 0, 1.4))
+  // 4. SMARTPHONE ON ANODIZED MAGSAFE STAND (`web-mixer-island` at (-13.4, 0, 0.4))
   // =========================================================================
   const phoneStandGroup = new THREE.Group();
-  phoneStandGroup.position.set(17.4, 0, 1.4);
-  phoneStandGroup.rotation.y = -0.36; // -20.6 deg inward toward viewer, clear of breadboard
+  phoneStandGroup.position.set(-13.4, 0, 0.4);
+  phoneStandGroup.rotation.y = 0.34; // +19.5 deg inward on left side of desk
 
   // Soft grounded contact shadow
   const phoneShadow = new THREE.Mesh(
