@@ -61,9 +61,11 @@ export class PlayerController {
 
   private readonly keys = new Set<string>();
   private pointerDown = false;
+  private pointerLocked = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private dragDistance = 0;
+  private readonly onLockChange?: (locked: boolean) => void;
 
   private flight: FlightState | null = null;
 
@@ -78,18 +80,24 @@ export class PlayerController {
   private readonly onPointerDownBound: (e: PointerEvent) => void;
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
   private readonly onPointerUpBound: () => void;
+  private readonly onPointerLockChangeBound: () => void;
   private readonly onWheelBound: (e: WheelEvent) => void;
   private readonly onContextMenuBound: (e: MouseEvent) => void;
 
-  constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
+  constructor(
+    camera: THREE.PerspectiveCamera,
+    domElement: HTMLElement,
+    onLockChange?: (locked: boolean) => void
+  ) {
     this.camera = camera;
     this.domElement = domElement;
+    this.onLockChange = onLockChange;
 
     this.camera.rotation.order = 'YXZ';
-    this.camera.position.set(0, 14, 34);
+    this.camera.position.set(0.5, 8.8, 17.5);
     const initial = computeYawPitchFromLook(
       this.camera.position,
-      new THREE.Vector3(0, 3, -4)
+      new THREE.Vector3(-0.2, 2.4, -1.8)
     );
     this.yaw = initial.yaw;
     this.pitch = initial.pitch;
@@ -101,6 +109,7 @@ export class PlayerController {
     this.onPointerDownBound = (e) => this.handlePointerDown(e);
     this.onPointerMoveBound = (e) => this.handlePointerMove(e);
     this.onPointerUpBound = () => this.handlePointerUp();
+    this.onPointerLockChangeBound = () => this.handlePointerLockChange();
     this.onWheelBound = (e) => this.handleWheel(e);
     this.onContextMenuBound = (e) => e.preventDefault();
 
@@ -110,6 +119,7 @@ export class PlayerController {
     this.domElement.addEventListener('pointerdown', this.onPointerDownBound);
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
+    document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
     this.domElement.addEventListener('wheel', this.onWheelBound, { passive: false });
     this.domElement.addEventListener('contextmenu', this.onContextMenuBound);
   }
@@ -160,7 +170,40 @@ export class PlayerController {
     this.pointerDown = false;
   }
 
+  private handlePointerLockChange(): void {
+    const nowLocked = document.pointerLockElement === this.domElement;
+    if (nowLocked !== this.pointerLocked) {
+      this.pointerLocked = nowLocked;
+      this.pointerDown = false;
+      this.dragDistance = 0;
+      this.onLockChange?.(nowLocked);
+    }
+  }
+
+  public isPointerLocked(): boolean {
+    return this.pointerLocked;
+  }
+
+  public requestPointerLock(): void {
+    if (this.pointerLocked) return;
+    try {
+      const res = this.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (res && typeof res.catch === 'function') {
+        res.catch(() => {});
+      }
+    } catch {
+      // Ignore pointer lock rejection when not invoked from a user gesture
+    }
+  }
+
+  public exitPointerLock(): void {
+    if (document.pointerLockElement === this.domElement) {
+      document.exitPointerLock();
+    }
+  }
+
   private handlePointerDown(e: PointerEvent): void {
+    if (this.pointerLocked) return;
     if (e.button !== 0 && e.button !== 2) return;
     this.pointerDown = true;
     this.lastPointerX = e.clientX;
@@ -169,6 +212,18 @@ export class PlayerController {
   }
 
   private handlePointerMove(e: PointerEvent): void {
+    if (this.pointerLocked) {
+      const dx = e.movementX || 0;
+      const dy = e.movementY || 0;
+      if (Math.abs(dx) > 0 || Math.abs(dy) > 0) {
+        this.flight = null;
+        const fpsSensitivity = 0.0022;
+        this.yaw -= dx * fpsSensitivity;
+        this.pitch = clamp(this.pitch - dy * fpsSensitivity, MIN_PITCH, MAX_PITCH);
+      }
+      return;
+    }
+
     if (!this.pointerDown) return;
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
@@ -330,6 +385,7 @@ export class PlayerController {
     this.domElement.removeEventListener('pointerdown', this.onPointerDownBound);
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     this.domElement.removeEventListener('wheel', this.onWheelBound);
     this.domElement.removeEventListener('contextmenu', this.onContextMenuBound);
   }

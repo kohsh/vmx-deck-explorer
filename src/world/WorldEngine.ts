@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EXHIBITS } from '../data/knowledgeGraph.ts';
 import type {
+  ChapterId,
   ExhibitNode,
   Vec3Tuple,
   VirtualDeckSnapshot,
@@ -8,6 +10,7 @@ import type {
 } from '../types.ts';
 import { PlayerController } from './PlayerController.ts';
 import { createArchitecturePavilions } from './exhibits/ArchitecturePavilions.ts';
+import { createComposableModuleStack } from './exhibits/ComposableModuleStack.ts';
 import { createDeskAndMacBook } from './exhibits/DeskAndMacBook.ts';
 import { createHardwareDeckBench } from './exhibits/HardwareDeckBench.ts';
 import { createHarnessAndFoundry } from './exhibits/HarnessAndFoundry.ts';
@@ -16,11 +19,14 @@ import { createWebMixerIsland } from './exhibits/WebMixerIsland.ts';
 
 export interface WorldCallbacks {
   onSelectExhibit: (exhibitId: string) => void;
+  onSelectModule?: (moduleId: string) => void;
   onHoverExhibit?: (exhibitId: string | null) => void;
   onNearZoneChange?: (exhibitId: string | null) => void;
   onInteractK1?: (action: 'cw' | 'ccw' | 'press') => void;
   onInteractK2?: (action: 'cw' | 'ccw' | 'press') => void;
   onOpenLibrary?: () => void;
+  onPointerLockChange?: (locked: boolean) => void;
+  onCrosshairTargetChange?: (label: string | null) => void;
 }
 
 interface ModePalette {
@@ -44,21 +50,87 @@ interface ZoneBanner {
   phase: number;
 }
 
+interface ChapterCameraPreset {
+  pos: Vec3Tuple;
+  lookAt: Vec3Tuple;
+  duration: number;
+}
+
+const CHAPTER_CAMERAS: Record<ChapterId, ChapterCameraPreset> = {
+  1: {
+    pos: { x: 0.5, y: 8.8, z: 17.5 },
+    lookAt: { x: -0.2, y: 2.4, z: -1.8 },
+    duration: 1.15,
+  },
+  2: {
+    pos: { x: -1.0, y: 12.5, z: 25.0 },
+    lookAt: { x: -1.0, y: 2.8, z: -1.0 },
+    duration: 1.25,
+  },
+  3: {
+    pos: { x: 0, y: 8.2, z: 4.5 },
+    lookAt: { x: 0, y: 6.8, z: -16.0 },
+    duration: 1.25,
+  },
+  4: {
+    pos: { x: 0, y: 15.5, z: 34.0 },
+    lookAt: { x: 0, y: 3.2, z: -6.0 },
+    duration: 1.35,
+  },
+};
+
+// Synchronized front-desk coordinates (back-campus exhibits inherit knowledgeGraph coordinates)
+const DESK_EXHIBIT_OVERRIDES: Record<
+  string,
+  { pos: Vec3Tuple; cameraOffset: Vec3Tuple; lookY: number }
+> = {
+  'macbook-host': {
+    pos: { x: -11, y: 0, z: -3.5 },
+    cameraOffset: { x: 3.8, y: 6.4, z: 12.5 },
+    lookY: 2.8,
+  },
+  'hardware-deck': {
+    pos: { x: 9.5, y: 0, z: -3.5 },
+    cameraOffset: { x: -3.2, y: 6.2, z: 11.8 },
+    lookY: 2.0,
+  },
+  'usb-wire-bridge': {
+    pos: { x: 0.5, y: 0, z: -3.0 },
+    cameraOffset: { x: 0, y: 5.5, z: 10.5 },
+    lookY: 1.2,
+  },
+  'web-mixer-island': {
+    pos: { x: 9.5, y: 0, z: 5.5 },
+    cameraOffset: { x: -3.6, y: 5.2, z: 9.2 },
+    lookY: 2.8,
+  },
+  'audio-apps-stage': {
+    pos: { x: -21, y: 0, z: 6 },
+    cameraOffset: { x: 10.5, y: 7.0, z: 12.0 },
+    lookY: 2.2,
+  },
+  'bootloader-vault': {
+    pos: { x: 21, y: 0, z: 3.5 },
+    cameraOffset: { x: -8.0, y: 6.0, z: 10.5 },
+    lookY: 2.6,
+  },
+};
+
 const MODE_PALETTES: Record<WorldMode, ModePalette> = {
   studio: {
-    sky: new THREE.Color(0x121826),
-    fogDensity: 0.0068,
-    hemiSky: new THREE.Color(0xb4d2ff),
-    hemiGround: new THREE.Color(0x3a281c),
-    hemiIntensity: 0.95,
+    sky: new THREE.Color(0x111520),
+    fogDensity: 0.0052,
+    hemiSky: new THREE.Color(0xdbe8ff),
+    hemiGround: new THREE.Color(0x3a2618),
+    hemiIntensity: 0.88,
     dirColor: new THREE.Color(0xfff1dc),
-    dirIntensity: 1.85,
-    rimColor: new THREE.Color(0x38bdf8),
-    rimIntensity: 0.75,
+    dirIntensity: 1.95,
+    rimColor: new THREE.Color(0x7dd3fc),
+    rimIntensity: 0.65,
   },
   harness: {
     sky: new THREE.Color(0x06151c),
-    fogDensity: 0.0082,
+    fogDensity: 0.0078,
     hemiSky: new THREE.Color(0x67e8f9),
     hemiGround: new THREE.Color(0x091c24),
     hemiIntensity: 0.85,
@@ -69,7 +141,7 @@ const MODE_PALETTES: Record<WorldMode, ModePalette> = {
   },
   foundry: {
     sky: new THREE.Color(0x0c1026),
-    fogDensity: 0.0074,
+    fogDensity: 0.007,
     hemiSky: new THREE.Color(0xa5b4fc),
     hemiGround: new THREE.Color(0x13112b),
     hemiIntensity: 0.9,
@@ -81,12 +153,12 @@ const MODE_PALETTES: Record<WorldMode, ModePalette> = {
 };
 
 const BANNER_HEIGHT_MAP: Record<string, number> = {
-  'macbook-host': 9.8,
-  'audio-apps-stage': 6.8,
-  'usb-wire-bridge': 4.4,
-  'hardware-deck': 8.2,
-  'bootloader-vault': 7.6,
-  'web-mixer-island': 8.8,
+  'macbook-host': 9.2,
+  'audio-apps-stage': 6.6,
+  'usb-wire-bridge': 4.1,
+  'hardware-deck': 7.8,
+  'bootloader-vault': 7.4,
+  'web-mixer-island': 9.5,
   'vmx-pavilion': 11.4,
   'embr-pavilion': 11.8,
   'grand-library': 8.8,
@@ -99,7 +171,6 @@ function createZoneBannerTexture(exhibit: ExhibitNode): THREE.CanvasTexture {
   canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
 
-  // Dark frosted pill background
   ctx.fillStyle = 'rgba(8, 13, 25, 0.88)';
   ctx.beginPath();
   ctx.roundRect(10, 12, 492, 104, 22);
@@ -109,19 +180,16 @@ function createZoneBannerTexture(exhibit: ExhibitNode): THREE.CanvasTexture {
   ctx.lineWidth = 4;
   ctx.stroke();
 
-  // Left color bar
   ctx.fillStyle = exhibit.color;
   ctx.beginPath();
   ctx.roundRect(24, 28, 10, 72, 5);
   ctx.fill();
 
-  // Repo badge
   ctx.fillStyle = exhibit.color;
   ctx.font = 'bold 20px ui-monospace, SFMono-Regular, monospace';
   ctx.textAlign = 'left';
   ctx.fillText(exhibit.repo.toUpperCase(), 50, 48);
 
-  // Title
   ctx.fillStyle = '#f8fafc';
   ctx.font = 'bold 32px system-ui, -apple-system, sans-serif';
   ctx.fillText(exhibit.title, 50, 88);
@@ -149,15 +217,20 @@ function createGlowDotTexture(): THREE.CanvasTexture {
 }
 
 function extractInteraction(obj: THREE.Object3D | null): {
+  moduleId: string | null;
   exhibitId: string | null;
   controlAction: string | null;
   dependencyNodeId: string | null;
 } {
   let curr: THREE.Object3D | null = obj;
+  let moduleId: string | null = null;
   let exhibitId: string | null = null;
   let controlAction: string | null = null;
   let dependencyNodeId: string | null = null;
   while (curr) {
+    if (!moduleId && typeof curr.userData.moduleId === 'string') {
+      moduleId = curr.userData.moduleId;
+    }
     if (!controlAction && typeof curr.userData.controlAction === 'string') {
       controlAction = curr.userData.controlAction;
     }
@@ -167,10 +240,10 @@ function extractInteraction(obj: THREE.Object3D | null): {
     if (!exhibitId && typeof curr.userData.exhibitId === 'string') {
       exhibitId = curr.userData.exhibitId;
     }
-    if (exhibitId && controlAction && dependencyNodeId) break;
+    if (moduleId && exhibitId && controlAction && dependencyNodeId) break;
     curr = curr.parent;
   }
-  return { exhibitId, controlAction, dependencyNodeId };
+  return { moduleId, exhibitId, controlAction, dependencyNodeId };
 }
 
 export class WorldEngine {
@@ -182,21 +255,24 @@ export class WorldEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controller: PlayerController;
 
-  private readonly bgColor = new THREE.Color(0x121826);
+  private readonly bgColor = new THREE.Color(0x111520);
   private readonly fog: THREE.FogExp2;
 
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly dirLight: THREE.DirectionalLight;
   private readonly rimLight: THREE.DirectionalLight;
   private readonly libraryLight: THREE.PointLight;
+  private readonly benchLight: THREE.PointLight;
 
   private readonly deskRig: ReturnType<typeof createDeskAndMacBook>;
   private readonly deckRig: ReturnType<typeof createHardwareDeckBench>;
   private readonly webRig: ReturnType<typeof createWebMixerIsland>;
+  private readonly moduleStackRig: ReturnType<typeof createComposableModuleStack>;
   private readonly pavilionsRig: ReturnType<typeof createArchitecturePavilions>;
   private readonly libraryRig: ReturnType<typeof createLibraryZone>;
   private readonly harnessFoundryRig: ReturnType<typeof createHarnessAndFoundry>;
 
+  private readonly bannersGroup: THREE.Group;
   private readonly banners: ZoneBanner[] = [];
   private readonly hoverBeacon: THREE.Mesh;
   private readonly hoverBeaconMat: THREE.MeshBasicMaterial;
@@ -208,12 +284,17 @@ export class WorldEngine {
   private readonly exhibitLookup = new Map<string, ExhibitNode>();
 
   private mode: WorldMode = 'studio';
+  private chapter: ChapterId = 1;
   private elapsed = 0;
   private hoveredExhibitId: string | null = null;
+  private hoveredModuleId: string | null = null;
+  private crosshairLabel: string | null = null;
   private nearExhibitId: string | null = null;
   private activeDepNodeId: string | null = null;
   private lastHoverCheckMs = 0;
+  private ecosystemReveal = 0;
 
+  private readonly onPointerDownBound: (e: PointerEvent) => void;
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
   private readonly onPointerUpBound: (e: PointerEvent) => void;
   private readonly onPointerLeaveBound: () => void;
@@ -222,6 +303,7 @@ export class WorldEngine {
     canvas: HTMLCanvasElement,
     tftCanvas: HTMLCanvasElement,
     macCanvas: HTMLCanvasElement,
+    phoneCanvas: HTMLCanvasElement,
     callbacks: WorldCallbacks
   ) {
     this.canvas = canvas;
@@ -239,25 +321,44 @@ export class WorldEngine {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.16;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    // 2. Scene & Fog
+    const maxAnisotropy = Math.min(
+      this.renderer.capabilities.getMaxAnisotropy(),
+      16
+    );
+
+    // 2. Scene, Fog & Studio RoomEnvironment PBR IBL Reflections
     this.scene = new THREE.Scene();
     this.scene.background = this.bgColor;
     this.fog = new THREE.FogExp2(this.bgColor.getHex(), MODE_PALETTES.studio.fogDensity);
     this.scene.fog = this.fog;
 
-    // 3. Camera & PlayerController
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = envTarget.texture;
+    this.scene.environmentIntensity = 0.85;
+    roomEnv.dispose();
+    pmrem.dispose();
+    this.extraDisposables.push(envTarget);
+
+    // 3. Camera & PlayerController (opens directly on Chapter 1 hero desk framing)
     const aspect =
       this.canvas.clientWidth > 0 && this.canvas.clientHeight > 0
         ? this.canvas.clientWidth / this.canvas.clientHeight
         : window.innerWidth / Math.max(1, window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(52, aspect, 0.25, 220);
-    this.controller = new PlayerController(this.camera, this.canvas);
+    this.camera = new THREE.PerspectiveCamera(50, aspect, 0.25, 240);
+    this.controller = new PlayerController(this.camera, this.canvas, (locked) => {
+      if (!locked) {
+        this.setCrosshairLabel(null);
+      }
+      this.callbacks.onPointerLockChange?.(locked);
+    });
 
-    // 4. Rich Warm-Meets-Neon Lighting Rig
+    // 4. High-Craft Studio Lighting Rig
     const initPal = MODE_PALETTES.studio;
     this.hemiLight = new THREE.HemisphereLight(
       initPal.hemiSky.getHex(),
@@ -270,56 +371,68 @@ export class WorldEngine {
       initPal.dirColor.getHex(),
       initPal.dirIntensity
     );
-    this.dirLight.position.set(24, 42, 26);
+    this.dirLight.position.set(18, 34, 24);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(2048, 2048);
-    this.dirLight.shadow.camera.near = 6;
+    this.dirLight.shadow.camera.near = 4;
     this.dirLight.shadow.camera.far = 135;
-    const shadowSpan = 54;
+    const shadowSpan = 52;
     this.dirLight.shadow.camera.left = -shadowSpan;
     this.dirLight.shadow.camera.right = shadowSpan;
     this.dirLight.shadow.camera.top = shadowSpan;
     this.dirLight.shadow.camera.bottom = -shadowSpan;
-    this.dirLight.shadow.bias = -0.0005;
+    this.dirLight.shadow.bias = -0.00045;
     this.scene.add(this.dirLight);
 
     this.rimLight = new THREE.DirectionalLight(
       initPal.rimColor.getHex(),
       initPal.rimIntensity
     );
-    this.rimLight.position.set(-28, 24, -36);
+    this.rimLight.position.set(-24, 20, -32);
     this.scene.add(this.rimLight);
 
-    // Warm golden Library sanctuary light
-    this.libraryLight = new THREE.PointLight(0xfbbf24, 24, 30, 1.4);
+    // Warm golden Library sanctuary light (only active in Chapter 4)
+    this.libraryLight = new THREE.PointLight(0xfbbf24, 0, 30, 1.4);
     this.libraryLight.position.set(-10, 7.5, 24);
     this.scene.add(this.libraryLight);
 
-    // Subtle cool accent point light over Hardware Deck & USB Highway
-    const benchLight = new THREE.PointLight(0x38bdf8, 16, 28, 1.4);
-    benchLight.position.set(8, 9, -6);
-    this.scene.add(benchLight);
+    // Subtle cool key accent over Hardware Deck & Module Stack
+    this.benchLight = new THREE.PointLight(0x93c5fd, 10, 32, 1.5);
+    this.benchLight.position.set(9.5, 10, -2.5);
+    this.scene.add(this.benchLight);
 
-    // 5. Build all 6 modular exhibit rigs
-    this.deskRig = createDeskAndMacBook(macCanvas);
-    this.deckRig = createHardwareDeckBench(tftCanvas);
-    this.webRig = createWebMixerIsland();
+    // 5. Build all 7 modular exhibit rigs
+    this.deskRig = createDeskAndMacBook(macCanvas, phoneCanvas, maxAnisotropy);
+    this.deckRig = createHardwareDeckBench(tftCanvas, maxAnisotropy);
+    this.webRig = createWebMixerIsland(maxAnisotropy);
+    this.moduleStackRig = createComposableModuleStack(maxAnisotropy);
     this.pavilionsRig = createArchitecturePavilions();
     this.libraryRig = createLibraryZone();
     this.harnessFoundryRig = createHarnessAndFoundry();
+
+    // Start cleanly in Chapter 1: hide Chapter 4 ecosystem structures immediately
+    this.pavilionsRig.group.visible = false;
+    this.libraryRig.group.visible = false;
+    this.harnessFoundryRig.group.visible = false;
 
     this.scene.add(
       this.deskRig.group,
       this.deckRig.group,
       this.webRig.group,
+      this.moduleStackRig.group,
       this.pavilionsRig.group,
       this.libraryRig.group,
       this.harnessFoundryRig.group
     );
 
-    // 6. Floating Zone Banners above all 10 exhibits
+    // 6. Floating Zone Banners (ONLY visible in Chapter 4!)
+    this.bannersGroup = new THREE.Group();
+    this.bannersGroup.name = 'ZoneBannersGroup';
+    this.bannersGroup.visible = false;
+
     for (let i = 0; i < EXHIBITS.length; i++) {
       const ex = EXHIBITS[i];
+      const effPos = this.getEffectiveExhibitPos(ex);
       const tex = createZoneBannerTexture(ex);
       const mat = new THREE.SpriteMaterial({
         map: tex,
@@ -330,12 +443,12 @@ export class WorldEngine {
 
       const sprite = new THREE.Sprite(mat);
       const baseY = BANNER_HEIGHT_MAP[ex.id] ?? 8.2;
-      const baseScaleX = 6.8;
-      const baseScaleY = 1.7;
+      const baseScaleX = 6.4;
+      const baseScaleY = 1.6;
       sprite.scale.set(baseScaleX, baseScaleY, 1);
-      sprite.position.set(ex.position.x, baseY, ex.position.z);
+      sprite.position.set(effPos.x, baseY, effPos.z);
       sprite.userData.exhibitId = ex.id;
-      this.scene.add(sprite);
+      this.bannersGroup.add(sprite);
 
       this.banners.push({
         exhibitId: ex.id,
@@ -346,29 +459,30 @@ export class WorldEngine {
         phase: i * 0.72,
       });
     }
+    this.scene.add(this.bannersGroup);
 
-    // 7. Floor Hover Highlight Ring
-    const hoverGeo = new THREE.RingGeometry(4.6, 5.15, 48);
+    // 7. Floor Hover Highlight Ring (Chapter 2+ only so Chapter 1 has zero neon rings)
+    const hoverGeo = new THREE.RingGeometry(4.2, 4.7, 48);
     this.hoverBeaconMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     this.extraDisposables.push(hoverGeo, this.hoverBeaconMat);
     this.hoverBeacon = new THREE.Mesh(hoverGeo, this.hoverBeaconMat);
     this.hoverBeacon.rotation.x = -Math.PI / 2;
-    this.hoverBeacon.position.y = 0.14;
+    this.hoverBeacon.position.y = 0.12;
     this.hoverBeacon.visible = false;
     this.scene.add(this.hoverBeacon);
 
-    // 8. Ambient Floating Twilight Dust / Starfield Motes
-    const moteCount = 320;
+    // 8. Ambient Floating Twilight Dust / Starfield Motes (subtle in Ch 2+)
+    const moteCount = 260;
     const positions = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
       positions[i * 3] = (Math.random() - 0.5) * 140;
-      positions[i * 3 + 1] = 3 + Math.random() * 44;
+      positions[i * 3 + 1] = 4 + Math.random() * 44;
       positions[i * 3 + 2] = (Math.random() - 0.5) * 140;
     }
     const starGeo = new THREE.BufferGeometry();
@@ -376,21 +490,24 @@ export class WorldEngine {
     const dotTex = createGlowDotTexture();
     const starMat = new THREE.PointsMaterial({
       map: dotTex,
-      size: 0.75,
+      size: 0.7,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.45,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     this.extraDisposables.push(starGeo, dotTex, starMat);
     this.starPoints = new THREE.Points(starGeo, starMat);
+    this.starPoints.visible = false;
     this.scene.add(this.starPoints);
 
     // 9. Pointer Interaction Listeners
+    this.onPointerDownBound = (e) => this.handleLockedPointerDown(e);
     this.onPointerMoveBound = (e) => this.handlePointerMove(e);
     this.onPointerUpBound = (e) => this.handlePointerUp(e);
     this.onPointerLeaveBound = () => this.clearHover();
 
+    this.canvas.addEventListener('pointerdown', this.onPointerDownBound);
     this.canvas.addEventListener('pointermove', this.onPointerMoveBound);
     this.canvas.addEventListener('pointerup', this.onPointerUpBound);
     this.canvas.addEventListener('pointerleave', this.onPointerLeaveBound);
@@ -398,23 +515,21 @@ export class WorldEngine {
     this.resize();
   }
 
-  private raycastPointer(e: PointerEvent): {
+  private getEffectiveExhibitPos(ex: ExhibitNode): Vec3Tuple {
+    return DESK_EXHIBIT_OVERRIDES[ex.id]?.pos ?? ex.position;
+  }
+
+  private raycastNdc(ndcX: number, ndcY: number): {
+    moduleId: string | null;
     exhibitId: string | null;
     controlAction: string | null;
     dependencyNodeId: string | null;
   } {
-    const rect = this.canvas.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) {
-      return { exhibitId: null, controlAction: null, dependencyNodeId: null };
-    }
-    this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-
+    this.pointerNdc.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const hits = this.raycaster.intersectObjects(this.scene.children, true);
     for (const hit of hits) {
       if (!hit.object.visible) continue;
-      // Skip objects inside hidden parent groups (e.g. inactive mode overlays)
       let hidden = false;
       let p: THREE.Object3D | null = hit.object;
       while (p) {
@@ -427,14 +542,140 @@ export class WorldEngine {
       if (hidden) continue;
 
       const result = extractInteraction(hit.object);
-      if (result.controlAction || result.dependencyNodeId || result.exhibitId) {
+      if (
+        result.moduleId ||
+        result.controlAction ||
+        result.dependencyNodeId ||
+        result.exhibitId
+      ) {
         return result;
       }
     }
-    return { exhibitId: null, controlAction: null, dependencyNodeId: null };
+    return {
+      moduleId: null,
+      exhibitId: null,
+      controlAction: null,
+      dependencyNodeId: null,
+    };
+  }
+
+  private raycastPointer(e: PointerEvent): {
+    moduleId: string | null;
+    exhibitId: string | null;
+    controlAction: string | null;
+    dependencyNodeId: string | null;
+  } {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) {
+      return {
+        moduleId: null,
+        exhibitId: null,
+        controlAction: null,
+        dependencyNodeId: null,
+      };
+    }
+    const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    return this.raycastNdc(ndcX, ndcY);
+  }
+
+  private setCrosshairLabel(label: string | null): void {
+    if (label !== this.crosshairLabel) {
+      this.crosshairLabel = label;
+      this.callbacks.onCrosshairTargetChange?.(label);
+    }
+  }
+
+  private describeTarget(hit: {
+    moduleId: string | null;
+    exhibitId: string | null;
+    controlAction: string | null;
+    dependencyNodeId: string | null;
+  }): string | null {
+    if (hit.controlAction === 'k1-cw' || hit.controlAction === 'k1-ccw') return 'Click · Turn K1 Nav Knob';
+    if (hit.controlAction === 'k1-press') return 'Click · Press K1 (Cycle TFT Screen)';
+    if (hit.controlAction === 'k2-cw' || hit.controlAction === 'k2-ccw') return 'Click · Turn K2 Volume Knob';
+    if (hit.controlAction === 'k2-press') return 'Click · Press K2 (Toggle Mute)';
+    if (hit.controlAction === 'open-library') return 'Click · Talk to Aria & Open Library';
+    if (hit.moduleId) return `Click · Isolate Module (${hit.moduleId.replace(/^mod-/, '')})`;
+    if (hit.dependencyNodeId && this.mode === 'foundry') return `Click · Highlight ${hit.dependencyNodeId}`;
+    if (hit.exhibitId) {
+      const ex = this.exhibitLookup.get(hit.exhibitId);
+      return ex ? `Click · Inspect ${ex.title}` : `Click · Inspect ${hit.exhibitId}`;
+    }
+    return null;
+  }
+
+  private dispatchHit(
+    hit: {
+      moduleId: string | null;
+      exhibitId: string | null;
+      controlAction: string | null;
+      dependencyNodeId: string | null;
+    },
+    fromPointerLock: boolean
+  ): boolean {
+    if (hit.moduleId) {
+      if (fromPointerLock) this.controller.exitPointerLock();
+      this.selectModule(hit.moduleId);
+      this.callbacks.onSelectModule?.(hit.moduleId);
+      return true;
+    }
+
+    if (hit.dependencyNodeId && this.mode === 'foundry') {
+      const nextId =
+        this.activeDepNodeId === hit.dependencyNodeId ? null : hit.dependencyNodeId;
+      this.highlightDependencyNode(nextId);
+      return true;
+    }
+
+    if (hit.controlAction === 'k1-cw') {
+      this.callbacks.onInteractK1?.('cw');
+      return true;
+    }
+    if (hit.controlAction === 'k1-ccw') {
+      this.callbacks.onInteractK1?.('ccw');
+      return true;
+    }
+    if (hit.controlAction === 'k1-press') {
+      this.callbacks.onInteractK1?.('press');
+      return true;
+    }
+    if (hit.controlAction === 'k2-cw') {
+      this.callbacks.onInteractK2?.('cw');
+      return true;
+    }
+    if (hit.controlAction === 'k2-ccw') {
+      this.callbacks.onInteractK2?.('ccw');
+      return true;
+    }
+    if (hit.controlAction === 'k2-press') {
+      this.callbacks.onInteractK2?.('press');
+      return true;
+    }
+    if (hit.controlAction === 'open-library') {
+      if (fromPointerLock) this.controller.exitPointerLock();
+      this.callbacks.onOpenLibrary?.();
+      return true;
+    }
+
+    if (hit.exhibitId) {
+      if (fromPointerLock) this.controller.exitPointerLock();
+      this.callbacks.onSelectExhibit(hit.exhibitId);
+      return true;
+    }
+    return false;
+  }
+
+  private handleLockedPointerDown(e: PointerEvent): void {
+    if (!this.controller.isPointerLocked()) return;
+    if (e.button !== 0) return;
+    const hit = this.raycastNdc(0, 0);
+    this.dispatchHit(hit, true);
   }
 
   private handlePointerMove(e: PointerEvent): void {
+    if (this.controller.isPointerLocked()) return;
     if (this.controller.isPointerActive()) {
       this.canvas.style.cursor = 'grabbing';
       return;
@@ -444,18 +685,23 @@ export class WorldEngine {
     if (now - this.lastHoverCheckMs < 32) return;
     this.lastHoverCheckMs = now;
 
-    const { exhibitId, controlAction, dependencyNodeId } = this.raycastPointer(e);
+    const { moduleId, exhibitId, controlAction, dependencyNodeId } =
+      this.raycastPointer(e);
+    this.hoveredModuleId = moduleId;
     this.canvas.style.cursor =
-      exhibitId || controlAction || dependencyNodeId ? 'pointer' : 'grab';
+      moduleId || exhibitId || controlAction || dependencyNodeId
+        ? 'pointer'
+        : 'crosshair';
 
     if (exhibitId !== this.hoveredExhibitId) {
       this.hoveredExhibitId = exhibitId;
       this.callbacks.onHoverExhibit?.(exhibitId);
 
-      if (exhibitId) {
+      if (exhibitId && this.chapter >= 2) {
         const ex = this.exhibitLookup.get(exhibitId);
         if (ex) {
-          this.hoverBeacon.position.set(ex.position.x, 0.14, ex.position.z);
+          const eff = this.getEffectiveExhibitPos(ex);
+          this.hoverBeacon.position.set(eff.x, 0.12, eff.z);
           this.hoverBeaconMat.color.set(ex.color);
           this.hoverBeacon.visible = true;
         }
@@ -466,58 +712,56 @@ export class WorldEngine {
   }
 
   private handlePointerUp(e: PointerEvent): void {
-    this.canvas.style.cursor = this.hoveredExhibitId ? 'pointer' : 'grab';
+    if (this.controller.isPointerLocked()) return;
+    this.canvas.style.cursor =
+      this.hoveredExhibitId || this.hoveredModuleId ? 'pointer' : 'crosshair';
     if (e.button !== 0) return;
     if (this.controller.isDragging()) return;
 
-    const { exhibitId, controlAction, dependencyNodeId } = this.raycastPointer(e);
-
-    if (dependencyNodeId && this.mode === 'foundry') {
-      const nextId = this.activeDepNodeId === dependencyNodeId ? null : dependencyNodeId;
-      this.highlightDependencyNode(nextId);
-      return;
-    }
-
-    if (controlAction === 'k1-cw') {
-      this.callbacks.onInteractK1?.('cw');
-      return;
-    }
-    if (controlAction === 'k1-ccw') {
-      this.callbacks.onInteractK1?.('ccw');
-      return;
-    }
-    if (controlAction === 'k1-press') {
-      this.callbacks.onInteractK1?.('press');
-      return;
-    }
-    if (controlAction === 'k2-cw') {
-      this.callbacks.onInteractK2?.('cw');
-      return;
-    }
-    if (controlAction === 'k2-ccw') {
-      this.callbacks.onInteractK2?.('ccw');
-      return;
-    }
-    if (controlAction === 'k2-press') {
-      this.callbacks.onInteractK2?.('press');
-      return;
-    }
-    if (controlAction === 'open-library') {
-      this.callbacks.onOpenLibrary?.();
-      return;
-    }
-
-    if (exhibitId) {
-      this.callbacks.onSelectExhibit(exhibitId);
+    const hit = this.raycastPointer(e);
+    const handled = this.dispatchHit(hit, false);
+    if (!handled) {
+      // Clicking open 3D space engages Counter-Strike-style FPS mouse look!
+      this.controller.requestPointerLock();
     }
   }
 
+  public requestPointerLock(): void {
+    this.controller.requestPointerLock();
+  }
+
+  public exitPointerLock(): void {
+    this.controller.exitPointerLock();
+  }
+
+  public isPointerLocked(): boolean {
+    return this.controller.isPointerLocked();
+  }
+
   private clearHover(): void {
+    this.hoveredModuleId = null;
     if (this.hoveredExhibitId !== null) {
       this.hoveredExhibitId = null;
       this.hoverBeacon.visible = false;
       this.callbacks.onHoverExhibit?.(null);
     }
+  }
+
+  public setChapter(chapter: ChapterId): void {
+    this.chapter = chapter;
+    if (chapter === 1) {
+      this.hoverBeacon.visible = false;
+    }
+    const preset = CHAPTER_CAMERAS[chapter];
+    this.controller.flyTo(preset.pos, preset.lookAt, preset.duration);
+  }
+
+  public selectModule(moduleId: string | null): void {
+    this.moduleStackRig.selectModule(moduleId);
+  }
+
+  public triggerModuleTestPulse(moduleId: string): void {
+    this.moduleStackRig.triggerTestPulse(moduleId);
   }
 
   public setMode(mode: WorldMode): void {
@@ -528,17 +772,22 @@ export class WorldEngine {
     const ex = this.exhibitLookup.get(exhibitId);
     if (!ex) return;
 
+    const override = DESK_EXHIBIT_OVERRIDES[exhibitId];
+    const basePos = override ? override.pos : ex.position;
+    const camOffset = override ? override.cameraOffset : ex.cameraOffset;
+    const lookY = override ? override.lookY : basePos.y + 2.4;
+
     const targetPos: Vec3Tuple = {
-      x: ex.position.x + ex.cameraOffset.x,
-      y: ex.position.y + ex.cameraOffset.y,
-      z: ex.position.z + ex.cameraOffset.z,
+      x: basePos.x + camOffset.x,
+      y: basePos.y + camOffset.y,
+      z: basePos.z + camOffset.z,
     };
     const lookAt: Vec3Tuple = {
-      x: ex.position.x,
-      y: ex.position.y + 2.4,
-      z: ex.position.z,
+      x: basePos.x,
+      y: lookY,
+      z: basePos.z,
     };
-    this.controller.flyTo(targetPos, lookAt, 1.25);
+    this.controller.flyTo(targetPos, lookAt, 1.2);
   }
 
   public highlightDependencyNode(nodeId: string | null): void {
@@ -571,6 +820,16 @@ export class WorldEngine {
     this.controller.update(safeDt);
     const playerPos = this.controller.getPosition();
 
+    // 1b. When FPS Pointer Lock is active, raycast from center crosshair
+    if (this.controller.isPointerLocked()) {
+      const nowMs = performance.now();
+      if (nowMs - this.lastHoverCheckMs >= 40) {
+        this.lastHoverCheckMs = nowMs;
+        const centerHit = this.raycastNdc(0, 0);
+        this.setCrosshairLabel(this.describeTarget(centerHit));
+      }
+    }
+
     // 2. Smoothly lerp atmosphere, fog & lights to active WorldMode palette
     const targetPal = MODE_PALETTES[this.mode];
     const lerpRate = 1 - Math.exp(-3.8 * safeDt);
@@ -579,7 +838,7 @@ export class WorldEngine {
     this.fog.color.copy(this.bgColor);
     this.fog.density = THREE.MathUtils.lerp(
       this.fog.density,
-      targetPal.fogDensity,
+      this.chapter === 1 ? 0.0038 : targetPal.fogDensity,
       lerpRate
     );
     this.hemiLight.color.lerp(targetPal.hemiSky, lerpRate);
@@ -601,22 +860,50 @@ export class WorldEngine {
       targetPal.rimIntensity,
       lerpRate
     );
-    this.libraryLight.intensity = 22 + Math.sin(this.elapsed * 2.5) * 3;
 
-    // 3. Update all 6 Exhibit Rigs
-    this.deskRig.update(safeDt, this.elapsed, snap, this.mode);
-    this.deckRig.update(safeDt, this.elapsed, snap);
-    this.webRig.update(safeDt, this.elapsed, snap);
-    this.pavilionsRig.update(safeDt, this.elapsed, snap);
-    this.libraryRig.update(safeDt, this.elapsed, playerPos);
-    this.harnessFoundryRig.update(safeDt, this.elapsed, this.mode);
+    const showEcosystemTarget = this.chapter >= 4 ? 1 : 0;
+    this.ecosystemReveal = THREE.MathUtils.lerp(
+      this.ecosystemReveal,
+      showEcosystemTarget,
+      1 - Math.exp(-5.0 * safeDt)
+    );
+    const showEcosystem = this.ecosystemReveal > 0.015;
 
-    // 4. Proximity detection (nearest exhibit within 13 units)
+    this.libraryLight.intensity = showEcosystem
+      ? (22 + Math.sin(this.elapsed * 2.5) * 3) * this.ecosystemReveal
+      : 0;
+    this.benchLight.intensity = this.chapter === 3 ? 18 : 10;
+
+    // 3. Update progressive chapter rigs
+    this.deskRig.update(safeDt, this.elapsed, snap, this.mode, this.chapter);
+    this.deckRig.update(safeDt, this.elapsed, snap, this.chapter);
+    this.webRig.update(safeDt, this.elapsed, snap, this.chapter);
+    this.moduleStackRig.update(safeDt, this.elapsed, this.chapter >= 3);
+
+    // Chapter 4 ecosystem exhibits (VMX/Embr Pavilions, Grand Library, Verification Citadel/Renode/Foundry)
+    this.pavilionsRig.group.visible = showEcosystem;
+    this.libraryRig.group.visible = showEcosystem;
+    this.harnessFoundryRig.group.visible = showEcosystem;
+    this.bannersGroup.visible = this.chapter >= 4;
+
+    if (showEcosystem) {
+      const liftY = (1 - this.ecosystemReveal) * -2.8;
+      this.pavilionsRig.group.position.y = liftY;
+      this.libraryRig.group.position.y = liftY;
+      this.harnessFoundryRig.group.position.y = liftY;
+
+      this.pavilionsRig.update(safeDt, this.elapsed, snap);
+      this.libraryRig.update(safeDt, this.elapsed, playerPos);
+      this.harnessFoundryRig.update(safeDt, this.elapsed, this.mode);
+    }
+
+    // 4. Proximity detection (nearest exhibit within 12 units)
     let nearestId: string | null = null;
-    let nearestDistSq = 13 * 13;
+    let nearestDistSq = 12 * 12;
     for (const ex of EXHIBITS) {
-      const dx = playerPos.x - ex.position.x;
-      const dz = playerPos.z - ex.position.z;
+      const effPos = this.getEffectiveExhibitPos(ex);
+      const dx = playerPos.x - effPos.x;
+      const dz = playerPos.z - effPos.z;
       const d2 = dx * dx + dz * dz;
       if (d2 < nearestDistSq) {
         nearestDistSq = d2;
@@ -628,23 +915,25 @@ export class WorldEngine {
       this.callbacks.onNearZoneChange?.(nearestId);
     }
 
-    // 5. Animate Zone Banners & Hover Beacon & Starfield
-    for (const b of this.banners) {
-      b.sprite.position.y = b.baseY + Math.sin(this.elapsed * 1.4 + b.phase) * 0.22;
-      const emphasized =
-        b.exhibitId === this.hoveredExhibitId || b.exhibitId === this.nearExhibitId;
-      const targetMult = emphasized ? 1.14 : 1.0;
-      const nextX = THREE.MathUtils.lerp(
-        b.sprite.scale.x,
-        b.baseScaleX * targetMult,
-        1 - Math.exp(-8 * safeDt)
-      );
-      const nextY = THREE.MathUtils.lerp(
-        b.sprite.scale.y,
-        b.baseScaleY * targetMult,
-        1 - Math.exp(-8 * safeDt)
-      );
-      b.sprite.scale.set(nextX, nextY, 1);
+    // 5. Animate Zone Banners (Chapter 4), Hover Beacon & Ambient Motes
+    if (this.bannersGroup.visible) {
+      for (const b of this.banners) {
+        b.sprite.position.y = b.baseY + Math.sin(this.elapsed * 1.4 + b.phase) * 0.22;
+        const emphasized =
+          b.exhibitId === this.hoveredExhibitId || b.exhibitId === this.nearExhibitId;
+        const targetMult = emphasized ? 1.14 : 1.0;
+        const nextX = THREE.MathUtils.lerp(
+          b.sprite.scale.x,
+          b.baseScaleX * targetMult,
+          1 - Math.exp(-8 * safeDt)
+        );
+        const nextY = THREE.MathUtils.lerp(
+          b.sprite.scale.y,
+          b.baseScaleY * targetMult,
+          1 - Math.exp(-8 * safeDt)
+        );
+        b.sprite.scale.set(nextX, nextY, 1);
+      }
     }
 
     if (this.hoverBeacon.visible) {
@@ -652,13 +941,17 @@ export class WorldEngine {
       this.hoverBeacon.scale.setScalar(pulse);
     }
 
-    this.starPoints.rotation.y = this.elapsed * 0.012;
+    this.starPoints.visible = this.chapter >= 2;
+    if (this.starPoints.visible) {
+      this.starPoints.rotation.y = this.elapsed * 0.012;
+    }
 
     // 6. Render frame
     this.renderer.render(this.scene, this.camera);
   }
 
   public dispose(): void {
+    this.canvas.removeEventListener('pointerdown', this.onPointerDownBound);
     this.canvas.removeEventListener('pointermove', this.onPointerMoveBound);
     this.canvas.removeEventListener('pointerup', this.onPointerUpBound);
     this.canvas.removeEventListener('pointerleave', this.onPointerLeaveBound);
@@ -667,6 +960,7 @@ export class WorldEngine {
     this.deskRig.dispose();
     this.deckRig.dispose();
     this.webRig.dispose();
+    this.moduleStackRig.dispose();
     this.pavilionsRig.dispose();
     this.libraryRig.dispose();
     this.harnessFoundryRig.dispose();

@@ -1,4 +1,8 @@
 import './styles/main.css';
+import {
+  COMPOSABLE_MODULE_MAP,
+  COMPOSABLE_MODULES,
+} from './data/composableModules.ts';
 import { DOCS_INDEX } from './data/docsIndex.ts';
 import { HARNESS_SCENARIOS } from './data/harnessScenarios.ts';
 import {
@@ -12,10 +16,12 @@ import {
 import { StudioAudioEngine } from './sim/audioEngine.ts';
 import { LibrarianEngine } from './sim/librarian.ts';
 import { MacScreenRenderer } from './sim/macScreenRenderer.ts';
+import { PhoneScreenRenderer } from './sim/phoneScreenRenderer.ts';
 import { TftScreenRenderer } from './sim/tftRenderer.ts';
 import { VirtualDeckSim } from './sim/virtualDeck.ts';
 import type {
   BoardId,
+  ChapterId,
   HarnessScenario,
   LearningTrack,
   WorldMode,
@@ -24,6 +30,7 @@ import { HarnessOverlay } from './ui/HarnessOverlay.ts';
 import { HudController } from './ui/HudController.ts';
 import { InspectorPanel } from './ui/InspectorPanel.ts';
 import { LibraryModal } from './ui/LibraryModal.ts';
+import { ModuleInspector } from './ui/ModuleInspector.ts';
 import { WorldEngine } from './world/WorldEngine.ts';
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -39,22 +46,48 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 function bootstrap(): void {
   const canvas = document.getElementById('world-canvas') as HTMLCanvasElement | null;
+  const crosshairRoot = document.getElementById('crosshair-root');
   const hudRoot = document.getElementById('hud-root');
+  const moduleRoot = document.getElementById('module-root');
   const inspectorRoot = document.getElementById('inspector-root');
   const libraryRoot = document.getElementById('library-root');
   const harnessRoot = document.getElementById('harness-root');
 
-  if (!canvas || !hudRoot || !inspectorRoot || !libraryRoot || !harnessRoot) {
+  if (
+    !canvas ||
+    !crosshairRoot ||
+    !hudRoot ||
+    !moduleRoot ||
+    !inspectorRoot ||
+    !libraryRoot ||
+    !harnessRoot
+  ) {
     throw new Error('VMX Deck Explorer mount roots are missing from index.html');
   }
+
+  // ── FPS Reticle & Look Mode Pill ──────────────────────────────────────────
+  crosshairRoot.innerHTML = `
+    <div class="fps-reticle" id="fps-reticle"></div>
+    <div class="fps-target-label" id="fps-target-label"></div>
+    <button type="button" class="fps-mode-pill" id="fps-mode-pill" title="Click or press F for Counter-Strike style mouse look">
+      <span class="fps-dot"></span>
+      <span id="fps-pill-text">Click scene or press [F] for FPS Mouse Look · WASD Move</span>
+    </button>
+  `;
+  const reticleEl = document.getElementById('fps-reticle')!;
+  const targetLabelEl = document.getElementById('fps-target-label')!;
+  const fpsPillBtn = document.getElementById('fps-mode-pill') as HTMLButtonElement;
+  const fpsPillText = document.getElementById('fps-pill-text')!;
 
   // ── Core Simulation, Audio & Renderers ────────────────────────────────────
   const deck = new VirtualDeckSim();
   const audio = new StudioAudioEngine();
   const tftRenderer = new TftScreenRenderer();
   const macRenderer = new MacScreenRenderer();
+  const phoneRenderer = new PhoneScreenRenderer();
   const librarian = new LibrarianEngine();
 
+  let currentChapter: ChapterId = 1;
   let currentMode: WorldMode = 'studio';
   let nearExhibitId: string | null = null;
   let lastPointerPos = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
@@ -69,11 +102,14 @@ function bootstrap(): void {
   let runningStepIndex = 0;
   let scenarioLogs: string[] = [];
 
+  // Module Test Runner timers
+  let moduleTestTimers: number[] = [];
+
   window.addEventListener('pointermove', (ev) => {
     lastPointerPos = { x: ev.clientX, y: ev.clientY };
   });
 
-  // ── Helpers for Mode, Audio, Tracks & Scenarios ───────────────────────────
+  // ── Helpers for Chapter, Mode, Audio, Tracks, Modules & Scenarios ─────────
   const stopScenario = (): void => {
     if (activeScenarioTimer !== null) {
       window.clearTimeout(activeScenarioTimer);
@@ -86,15 +122,27 @@ function bootstrap(): void {
     }
   };
 
+  const clearModuleTestTimers = (): void => {
+    for (const id of moduleTestTimers) {
+      window.clearTimeout(id);
+    }
+    moduleTestTimers = [];
+  };
+
   const applyMode = (mode: WorldMode, announce = true): void => {
     currentMode = mode;
+    if (mode !== 'studio' && currentChapter < 4) {
+      currentChapter = 4;
+      world.setChapter(4);
+      moduleInspector.setVisible(false);
+    }
     world.setMode(mode);
-    harnessOverlay.setMode(mode);
-    hud.update(deck.getSnapshot(), currentMode);
+    harnessOverlay.setMode(currentChapter === 4 ? mode : 'studio');
+    hud.update(deck.getSnapshot(), currentMode, currentChapter);
     if (announce) {
       const label =
         mode === 'studio'
-          ? 'Studio Desk Mode — Live Hardware, MacBook & Spatial Audio'
+          ? 'Studio View — Full Architecture Campus'
           : mode === 'harness'
             ? 'Renode & Automation Harness Lab — Digital Twins, Bootloader & Fuzzers'
             : 'CMake Build Foundry — Triple-Toolchain & Dependency Graph';
@@ -102,33 +150,126 @@ function bootstrap(): void {
     }
   };
 
+  const applyChapter = (chapter: ChapterId, announce = true): void => {
+    currentChapter = chapter;
+    if (chapter < 4 && currentMode !== 'studio') {
+      currentMode = 'studio';
+      world.setMode('studio');
+    }
+    world.setChapter(chapter);
+    moduleInspector.setVisible(chapter === 3);
+    if (chapter !== 3) {
+      world.selectModule(null);
+      moduleInspector.selectModule(null);
+    } else {
+      inspector.close();
+    }
+    harnessOverlay.setMode(chapter === 4 ? currentMode : 'studio');
+    hud.update(deck.getSnapshot(), currentMode, currentChapter);
+
+    if (announce) {
+      const labels: Record<ChapterId, string> = {
+        1: 'Chapter 1: The Desk — Laptop, VMX Deck hardware, and Mobile Web Mixer',
+        2: 'Chapter 2: Inside the Wire — Live COBS USB packets, Audio Taps & X25519 E2EE',
+        3: 'Chapter 3: Composable Modules — Click any block to isolate & run its unit tests',
+        4: 'Chapter 4: Full Ecosystem — Renode HIL Lab, Build Foundry & Grand Library',
+      };
+      hud.showToast(labels[chapter]);
+    }
+  };
+
   const toggleAudio = (): void => {
     if (audio.isRunning()) {
       audio.stop();
       deck.setAudioRunning(false);
-      hud.showToast('Studio Audio paused (synthetic visual peaks remain active)');
+      hud.showToast('Studio Audio paused (visual peak meters stay active)');
     } else {
       audio.start();
       audio.syncFromSnapshot(deck.getSnapshot());
       deck.setAudioRunning(audio.isRunning());
       audio.playUiClick('chime');
-      hud.showToast('Live Web Audio running — turn K2 or move MacBook sliders to mix!');
+      hud.showToast('Live Web Audio running — turn K2 or drag sliders on the Laptop or Phone!');
     }
   };
 
   const focusExhibit = (exhibitId: string, openInspector = true): void => {
     const ex = EXHIBIT_MAP[exhibitId];
     if (!ex) return;
+    // Automatically step forward to the chapter where that exhibit lives if hidden
+    if (
+      (exhibitId === 'vmx-pavilion' ||
+        exhibitId === 'embr-pavilion' ||
+        exhibitId === 'grand-library' ||
+        exhibitId === 'harness-citadel') &&
+      currentChapter < 4
+    ) {
+      applyChapter(4, false);
+    } else if (
+      (exhibitId === 'audio-apps-stage' ||
+        exhibitId === 'usb-wire-bridge' ||
+        exhibitId === 'bootloader-vault') &&
+      currentChapter < 2
+    ) {
+      applyChapter(2, false);
+    }
     world.flyToExhibit(exhibitId);
     if (openInspector) {
+      moduleInspector.selectModule(null);
+      world.selectModule(null);
       inspector.open(exhibitId, deck.getSnapshot());
     }
+  };
+
+  const runModuleUnitTests = (moduleId: string): void => {
+    const mod = COMPOSABLE_MODULE_MAP[moduleId];
+    if (!mod) return;
+    clearModuleTestTimers();
+    world.selectModule(moduleId);
+    world.triggerModuleTestPulse(moduleId);
+    audio.playUiClick('button');
+
+    const headerLines = [
+      `$ ctest --preset host-asan -R "${mod.cmakeTarget}"`,
+      `[INFO] Isolating ${mod.cmakeTarget} with seam: ${mod.testDoubles[0] ?? 'zero-dep pure unit'}`,
+    ];
+    moduleInspector.appendTestRun(moduleId, headerLines);
+
+    let accum = 320;
+    const accumulated = [...headerLines];
+    for (const assertion of mod.sampleAssertions) {
+      const tid = window.setTimeout(() => {
+        accumulated.push(
+          `[PASS] ${assertion.suite}::${assertion.caseName} — ${assertion.detail}`,
+        );
+        moduleInspector.appendTestRun(moduleId, [...accumulated]);
+        audio.playUiClick('encoder');
+      }, accum);
+      moduleTestTimers.push(tid);
+      accum += 460;
+    }
+
+    const doneTid = window.setTimeout(() => {
+      const fuzzInfo =
+        mod.fuzzTargets.length > 0
+          ? ` + ${mod.fuzzTargets.length} fuzz corpus replays OK`
+          : '';
+      accumulated.push(
+        `[PASS] All ${mod.sampleAssertions.length}/${mod.sampleAssertions.length} isolated assertions passed (0 leaks, 0 warnings${fuzzInfo}).`,
+      );
+      moduleInspector.appendTestRun(moduleId, [...accumulated]);
+      audio.playUiClick('chime');
+      hud.showToast(`PASS: ${mod.cmakeTarget} isolated tests green!`);
+    }, accum + 180);
+    moduleTestTimers.push(doneTid);
   };
 
   const applyTrackStop = (): void => {
     if (!activeTrack) return;
     const stop = activeTrack.stops[activeStopIndex];
     if (!stop) return;
+    if (currentChapter < 4) {
+      applyChapter(4, false);
+    }
     if (stop.worldMode !== currentMode) {
       applyMode(stop.worldMode, false);
     }
@@ -292,6 +433,9 @@ function bootstrap(): void {
 
   const runScenario = (scenario: HarnessScenario): void => {
     stopScenario();
+    if (currentChapter < 4) {
+      applyChapter(4, false);
+    }
     if (currentMode !== 'harness') {
       applyMode('harness', false);
     }
@@ -345,6 +489,7 @@ function bootstrap(): void {
     canvas,
     tftRenderer.canvas,
     macRenderer.canvas,
+    phoneRenderer.canvas,
     {
       onSelectExhibit: (exhibitId) => {
         if (exhibitId === 'grand-library') {
@@ -353,6 +498,15 @@ function bootstrap(): void {
         }
         focusExhibit(exhibitId, true);
       },
+      onSelectModule: (moduleId) => {
+        if (currentChapter !== 3) {
+          applyChapter(3, false);
+        }
+        inspector.close();
+        world.selectModule(moduleId);
+        moduleInspector.selectModule(moduleId);
+        audio.playUiClick('button');
+      },
       onHoverExhibit: (exhibitId) => {
         const ex = exhibitId ? EXHIBIT_MAP[exhibitId] ?? null : null;
         hud.setHoverExhibit(ex, ex ? lastPointerPos : null);
@@ -360,19 +514,48 @@ function bootstrap(): void {
       onNearZoneChange: (exhibitId) => {
         nearExhibitId = exhibitId;
         const ex = exhibitId ? EXHIBIT_MAP[exhibitId] ?? null : null;
-        hud.setNearExhibit(ex);
+        hud.setNearExhibit(currentChapter >= 2 ? ex : null);
       },
       onInteractK1: (action) => handleK1(action),
       onInteractK2: (action) => handleK2(action),
       onOpenLibrary: () => library.open(),
+      onPointerLockChange: (locked) => {
+        reticleEl.classList.toggle('active', locked);
+        fpsPillBtn.classList.toggle('locked', locked);
+        fpsPillText.textContent = locked
+          ? 'FPS Mouse Look Active · Move Mouse to Steer · WASD Move · [Esc] Release Cursor'
+          : 'Click scene or press [F] for FPS Mouse Look · WASD Move';
+        if (!locked) {
+          targetLabelEl.classList.remove('visible');
+          reticleEl.classList.remove('has-target');
+        }
+      },
+      onCrosshairTargetChange: (label) => {
+        if (label) {
+          targetLabelEl.textContent = label;
+          targetLabelEl.classList.add('visible');
+          reticleEl.classList.add('has-target');
+        } else {
+          targetLabelEl.classList.remove('visible');
+          reticleEl.classList.remove('has-target');
+        }
+      },
     },
   );
 
+  fpsPillBtn.addEventListener('click', () => {
+    world.requestPointerLock();
+  });
+
   // ── UI Controllers ────────────────────────────────────────────────────────
   const hud = new HudController(hudRoot, EXHIBITS, BOARDS, LEARNING_TRACKS, {
+    onChapterChange: (chapter) => applyChapter(chapter, true),
     onModeChange: (mode) => applyMode(mode, true),
     onToggleAudio: () => toggleAudio(),
-    onOpenLibrary: () => library.open(),
+    onOpenLibrary: () => {
+      world.exitPointerLock();
+      library.open();
+    },
     onFlyToExhibit: (exhibitId) => focusExhibit(exhibitId, true),
     onStartTrack: (trackId) => startTrack(trackId),
     onStopTrack: () => stopTrack(),
@@ -390,9 +573,28 @@ function bootstrap(): void {
       hud.showToast(
         platform === 'Linux'
           ? 'Host OS: Linux PipeWire/PulseAudio (150% volume boost enabled!)'
-          : `Host OS: ${platform} (0–100% volume range)`,
+          : `Host OS: ${platform} laptop view active`,
       );
     },
+    onTogglePhonePairing: () => {
+      phoneRenderer.setShowPairing(!phoneRenderer.getShowPairing());
+      audio.playUiClick('button');
+    },
+  });
+
+  const moduleInspector = new ModuleInspector(moduleRoot, COMPOSABLE_MODULES, {
+    onClose: () => {
+      world.selectModule(null);
+      moduleInspector.selectModule(null);
+    },
+    onSelectModule: (moduleId) => {
+      world.selectModule(moduleId);
+      moduleInspector.selectModule(moduleId);
+      if (moduleId) {
+        audio.playUiClick('button');
+      }
+    },
+    onRunModuleTests: (moduleId) => runModuleUnitTests(moduleId),
   });
 
   const inspector = new InspectorPanel(
@@ -408,17 +610,25 @@ function bootstrap(): void {
         library.open(docId);
       },
       onSetSessionVolume: (sessionId, vol) => {
-        deck.setSessionVolume(sessionId, vol, 'mac');
+        const src =
+          inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
+        deck.setSessionVolume(sessionId, vol, src);
       },
       onToggleSessionMute: (sessionId) => {
-        deck.toggleSessionMute(sessionId, 'mac');
+        const src =
+          inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
+        deck.toggleSessionMute(sessionId, src);
         audio.playUiClick('button');
       },
       onSetDeviceVolume: (deviceId, vol) => {
-        deck.setDeviceVolume(deviceId, vol, 'mac');
+        const src =
+          inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
+        deck.setDeviceVolume(deviceId, vol, src);
       },
       onToggleDeviceMute: (deviceId) => {
-        deck.toggleDeviceMute(deviceId, 'mac');
+        const src =
+          inspector.getCurrentExhibitId() === 'web-mixer-island' ? 'web' : 'mac';
+        deck.toggleDeviceMute(deviceId, src);
         audio.playUiClick('button');
       },
       onSelectBoard: (boardId) => {
@@ -430,6 +640,10 @@ function bootstrap(): void {
         audio.playUiClick('button');
       },
       onTriggerBootloader: (action) => handleBootAction(action),
+      onTogglePhonePairing: () => {
+        phoneRenderer.setShowPairing(!phoneRenderer.getShowPairing());
+        audio.playUiClick('button');
+      },
     },
   );
 
@@ -474,6 +688,9 @@ function bootstrap(): void {
         library.close();
       } else if (inspector.isOpen()) {
         inspector.close();
+      } else if (moduleInspector.isOpen()) {
+        world.selectModule(null);
+        moduleInspector.selectModule(null);
       }
       return;
     }
@@ -482,23 +699,35 @@ function bootstrap(): void {
 
     switch (ev.key.toLowerCase()) {
       case '1':
-        applyMode('studio', true);
+        applyChapter(1, true);
         break;
       case '2':
-        applyMode('harness', true);
+        applyChapter(2, true);
         break;
       case '3':
-        applyMode('foundry', true);
+        applyChapter(3, true);
+        break;
+      case '4':
+        applyChapter(4, true);
+        break;
+      case 'f':
+        if (world.isPointerLocked()) {
+          world.exitPointerLock();
+        } else {
+          world.requestPointerLock();
+        }
         break;
       case 'l':
         ev.preventDefault();
+        world.exitPointerLock();
         library.open();
         break;
       case 'm':
         toggleAudio();
         break;
       case 'e':
-        if (nearExhibitId) {
+        if (nearExhibitId && currentChapter >= 2) {
+          world.exitPointerLock();
           if (nearExhibitId === 'grand-library') {
             library.open();
           } else {
@@ -515,14 +744,16 @@ function bootstrap(): void {
   let prevTime = performance.now();
   let uiAccum = 0;
 
-  // Initial draw
+  // Start serenely on Chapter 1 (The Desk)
+  world.setChapter(1);
+  moduleInspector.setVisible(false);
+  harnessOverlay.setMode('studio');
+
   const initialSnap = deck.getSnapshot();
   tftRenderer.render(initialSnap, 0, false);
   macRenderer.render(initialSnap, currentMode, 0);
-  hud.update(initialSnap, currentMode);
-  hud.showToast(
-    'Welcome to VMX Deck Explorer! Click any exhibit, press [L] for the Library, or turn on Live Audio.',
-  );
+  phoneRenderer.render(initialSnap, 0);
+  hud.update(initialSnap, currentMode, currentChapter);
 
   const frame = (now: number): void => {
     const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
@@ -541,9 +772,10 @@ function bootstrap(): void {
     uiAccum += dt;
     if (uiAccum >= 0.033) {
       uiAccum = 0;
-      tftRenderer.render(snap, elapsedSec, currentMode === 'harness');
-      macRenderer.render(snap, currentMode, elapsedSec);
-      hud.update(snap, currentMode);
+      tftRenderer.render(snap, elapsedSec, currentChapter === 4 && currentMode === 'harness');
+      macRenderer.render(snap, currentChapter === 4 ? currentMode : 'studio', elapsedSec);
+      phoneRenderer.render(snap, elapsedSec);
+      hud.update(snap, currentMode, currentChapter);
       if (inspector.isOpen()) {
         inspector.updateLive(snap);
       }

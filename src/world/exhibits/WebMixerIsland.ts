@@ -1,9 +1,14 @@
 import * as THREE from 'three';
-import type { VirtualDeckSnapshot } from '../../types.ts';
+import type { ChapterId, VirtualDeckSnapshot } from '../../types.ts';
 
 export interface WebMixerIslandRig {
   group: THREE.Group;
-  update: (dt: number, elapsed: number, snap: VirtualDeckSnapshot) => void;
+  update: (
+    dt: number,
+    elapsed: number,
+    snap: VirtualDeckSnapshot,
+    chapter: ChapterId
+  ) => void;
   dispose: () => void;
 }
 
@@ -12,65 +17,6 @@ function tagExhibit(root: THREE.Object3D, exhibitId: string): void {
   root.traverse((child) => {
     child.userData.exhibitId = exhibitId;
   });
-}
-
-function drawMiniWebMixer(
-  canvas: HTMLCanvasElement,
-  snap: VirtualDeckSnapshot
-): void {
-  const ctx = canvas.getContext('2d')!;
-  const w = canvas.width;
-  const h = canvas.height;
-
-  ctx.fillStyle = '#090d1a';
-  ctx.fillRect(0, 0, w, h);
-
-  // Header bar
-  ctx.fillStyle = '#141c33';
-  ctx.fillRect(0, 0, w, 52);
-  ctx.fillStyle = '#38bdf8';
-  ctx.font = 'bold 20px system-ui, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('VMX Web Mixer · WASM', 16, 32);
-
-  ctx.fillStyle = '#a855f7';
-  ctx.font = 'bold 16px ui-monospace, monospace';
-  ctx.textAlign = 'right';
-  ctx.fillText(`PAIR ${snap.pairingCode}`, w - 16, 32);
-
-  // Channel sliders
-  const count = Math.min(5, snap.sessions.length);
-  const colW = (w - 32) / Math.max(1, count);
-  for (let i = 0; i < count; i++) {
-    const s = snap.sessions[i];
-    const x = 16 + i * colW + 8;
-    const bw = colW - 16;
-    const trackTop = 76;
-    const trackH = h - 134;
-
-    ctx.fillStyle = '#141b2d';
-    ctx.beginPath();
-    ctx.roundRect(x, trackTop, bw, trackH, 8);
-    ctx.fill();
-
-    const volRatio = Math.min(1, s.volume / Math.max(1, snap.maxVolume));
-    const fillH = Math.max(8, volRatio * (trackH - 12));
-    ctx.fillStyle = s.muted ? '#7f1d1d' : s.synthColor;
-    ctx.beginPath();
-    ctx.roundRect(x + 6, trackTop + trackH - fillH - 6, bw - 12, fillH, 5);
-    ctx.fill();
-
-    // Live peak indicator line
-    const peakY = trackTop + trackH - Math.min(1, s.peak) * (trackH - 12) - 6;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x + 4, peakY, bw - 8, 3);
-
-    // Label
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = 'bold 13px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(s.name.slice(0, 6), x + bw / 2, h - 30);
-  }
 }
 
 function drawQrMonolith(canvas: HTMLCanvasElement, pairingCode: string): void {
@@ -171,9 +117,11 @@ function createWasmBadgeTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export function createWebMixerIsland(): WebMixerIslandRig {
+export function createWebMixerIsland(maxAnisotropy = 4): WebMixerIslandRig {
   const group = new THREE.Group();
   group.name = 'WebMixerIslandRig';
+  // Hidden in Chapter 1 so the desk phone stands cleanly by itself; unveiled in Chapter 2+
+  group.visible = false;
 
   const disposables: { dispose: () => void }[] = [];
   const track = <T extends { dispose: () => void }>(item: T): T => {
@@ -182,131 +130,32 @@ export function createWebMixerIsland(): WebMixerIslandRig {
   };
 
   // =========================================================================
-  // 1. WEB MIXER ISLAND (`web-mixer-island` at (11, 0, 16))
+  // 1. CHAPTER 2+ WIRELESS OVERLAYS ANCHORED AROUND DESK PHONE (9.5, 0, 5.5)
   // =========================================================================
-  const islandGroup = new THREE.Group();
-  islandGroup.position.set(11, 0, 16);
-  islandGroup.rotation.y = -0.42;
+  const phoneAnchor = new THREE.Group();
+  phoneAnchor.position.set(9.5, 0, 5.5);
 
-  // Circular acrylic & silver pedestal
-  const baseMat = track(
-    new THREE.MeshStandardMaterial({
-      color: 0x161c2e,
-      roughness: 0.35,
-      metalness: 0.65,
-    })
-  );
-  const islandBase = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(5.6, 6.2, 0.5, 36)),
-    baseMat
-  );
-  islandBase.position.y = 0.25;
-  islandBase.castShadow = true;
-  islandBase.receiveShadow = true;
-  islandGroup.add(islandBase);
-
-  const acrylicMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: 0x1e1b4b,
-      emissive: 0x7c3aed,
-      emissiveIntensity: 0.2,
-      roughness: 0.12,
-      metalness: 0.08,
-      transparent: true,
-      opacity: 0.72,
-    })
-  );
-  const acrylicTier = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(4.8, 5.1, 0.35, 36)),
-    acrylicMat
-  );
-  acrylicTier.position.y = 0.68;
-  islandGroup.add(acrylicTier);
-
-  const islandHalo = new THREE.Mesh(
-    track(new THREE.TorusGeometry(5.65, 0.08, 10, 48)),
+  // Subtle glowing wireless aura ring around the MagSafe phone stand base
+  const auraRing = new THREE.Mesh(
+    track(new THREE.TorusGeometry(2.15, 0.055, 10, 48)),
     track(
       new THREE.MeshBasicMaterial({
         color: 0xa855f7,
         transparent: true,
-        opacity: 0.75,
+        opacity: 0.72,
       })
     )
   );
-  islandHalo.rotation.x = Math.PI / 2;
-  islandHalo.position.y = 0.52;
-  islandGroup.add(islandHalo);
+  auraRing.rotation.x = Math.PI / 2;
+  auraRing.position.y = 0.09;
+  phoneAnchor.add(auraRing);
 
-  // Live procedural mini Web Mixer screen texture shared by Tablet & Phone
-  const mixerCanvas = document.createElement('canvas');
-  mixerCanvas.width = 384;
-  mixerCanvas.height = 256;
-  const mixerTex = track(new THREE.CanvasTexture(mixerCanvas));
-  mixerTex.colorSpace = THREE.SRGBColorSpace;
-
-  const deviceChassisMat = track(
-    new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.24,
-      metalness: 0.85,
-    })
-  );
-  const deviceScreenMat = track(new THREE.MeshBasicMaterial({ map: mixerTex }));
-
-  // Sleek tilted 3D Tablet on acrylic stand
-  const tabletGroup = new THREE.Group();
-  tabletGroup.position.set(-1.35, 2.3, 0.6);
-  tabletGroup.rotation.set(-0.28, 0.16, 0);
-
-  const tabletBody = new THREE.Mesh(
-    track(new THREE.BoxGeometry(3.8, 2.6, 0.16)),
-    deviceChassisMat
-  );
-  tabletBody.castShadow = true;
-  tabletGroup.add(tabletBody);
-
-  const tabletScreen = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(3.52, 2.34)),
-    deviceScreenMat
-  );
-  tabletScreen.position.z = 0.09;
-  tabletGroup.add(tabletScreen);
-  islandGroup.add(tabletGroup);
-
-  // Acrylic tablet cradle
-  const standMesh = new THREE.Mesh(
-    track(new THREE.BoxGeometry(2.4, 0.9, 1.3)),
-    acrylicMat
-  );
-  standMesh.position.set(-1.35, 1.15, 0.45);
-  islandGroup.add(standMesh);
-
-  // Sleek tilted 3D Smartphone next to tablet
-  const phoneGroup = new THREE.Group();
-  phoneGroup.position.set(1.45, 1.95, 1.55);
-  phoneGroup.rotation.set(-0.34, -0.25, 0);
-
-  const phoneBody = new THREE.Mesh(
-    track(new THREE.BoxGeometry(1.25, 2.35, 0.14)),
-    deviceChassisMat
-  );
-  phoneBody.castShadow = true;
-  phoneGroup.add(phoneBody);
-
-  const phoneScreen = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(1.12, 2.15)),
-    deviceScreenMat
-  );
-  phoneScreen.position.z = 0.08;
-  phoneGroup.add(phoneScreen);
-  islandGroup.add(phoneGroup);
-
-  // --- Floating Faceted 60 KB Emscripten WASM Crystal ---
+  // --- Floating Faceted 60 KB Emscripten WASM Crystal hovering above Phone ---
   const crystalPivot = new THREE.Group();
-  crystalPivot.position.set(0, 5.1, 0);
+  crystalPivot.position.set(0, 6.75, 0);
 
   const wasmCrystal = new THREE.Mesh(
-    track(new THREE.OctahedronGeometry(1.15, 0)),
+    track(new THREE.OctahedronGeometry(0.88, 0)),
     track(
       new THREE.MeshPhysicalMaterial({
         color: 0xa855f7,
@@ -314,16 +163,17 @@ export function createWebMixerIsland(): WebMixerIslandRig {
         emissiveIntensity: 0.75,
         roughness: 0.12,
         metalness: 0.35,
+        clearcoat: 1.0,
         transparent: true,
         opacity: 0.88,
       })
     )
   );
-  wasmCrystal.scale.set(0.82, 1.35, 0.82);
+  wasmCrystal.scale.set(0.82, 1.32, 0.82);
   crystalPivot.add(wasmCrystal);
 
   const crystalOrbit1 = new THREE.Mesh(
-    track(new THREE.TorusGeometry(1.65, 0.04, 8, 32)),
+    track(new THREE.TorusGeometry(1.28, 0.035, 8, 32)),
     track(
       new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
@@ -335,7 +185,7 @@ export function createWebMixerIsland(): WebMixerIslandRig {
   crystalPivot.add(crystalOrbit1);
 
   const crystalOrbit2 = new THREE.Mesh(
-    track(new THREE.TorusGeometry(1.92, 0.035, 8, 32)),
+    track(new THREE.TorusGeometry(1.52, 0.03, 8, 32)),
     track(
       new THREE.MeshBasicMaterial({
         color: 0xf59e0b,
@@ -354,16 +204,16 @@ export function createWebMixerIsland(): WebMixerIslandRig {
       })
     )
   );
-  wasmBadge.scale.set(2.8, 0.7, 1);
-  wasmBadge.position.y = 2.0;
+  wasmBadge.scale.set(2.55, 0.64, 1);
+  wasmBadge.position.y = 1.65;
   crystalPivot.add(wasmBadge);
 
-  islandGroup.add(crystalPivot);
+  phoneAnchor.add(crystalPivot);
 
   // --- 6-Digit Pairing & QR Monolith + Crow /ws Origin Policy Firewall Ring ---
   const monolithGroup = new THREE.Group();
-  monolithGroup.position.set(2.3, 2.35, -1.65);
-  monolithGroup.rotation.y = -0.35;
+  monolithGroup.position.set(3.45, 2.35, -0.55);
+  monolithGroup.rotation.y = -0.45;
 
   const qrCanvas = document.createElement('canvas');
   qrCanvas.width = 256;
@@ -371,24 +221,30 @@ export function createWebMixerIsland(): WebMixerIslandRig {
   drawQrMonolith(qrCanvas, '000000');
   const qrTex = track(new THREE.CanvasTexture(qrCanvas));
   qrTex.colorSpace = THREE.SRGBColorSpace;
+  qrTex.anisotropy = maxAnisotropy;
 
   const monolithBody = new THREE.Mesh(
-    track(new THREE.BoxGeometry(2.2, 3.1, 0.34)),
-    deviceChassisMat
+    track(new THREE.BoxGeometry(2.0, 2.8, 0.28)),
+    track(
+      new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        roughness: 0.24,
+        metalness: 0.85,
+      })
+    )
   );
   monolithBody.castShadow = true;
   monolithGroup.add(monolithBody);
 
   const qrFace = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(1.98, 2.75)),
+    track(new THREE.PlaneGeometry(1.8, 2.48)),
     track(new THREE.MeshBasicMaterial({ map: qrTex }))
   );
-  qrFace.position.z = 0.18;
+  qrFace.position.z = 0.15;
   monolithGroup.add(qrFace);
 
-  // Crow /ws Origin Policy Firewall Ring
   const firewallRing = new THREE.Mesh(
-    track(new THREE.TorusGeometry(1.95, 0.075, 8, 6)),
+    track(new THREE.TorusGeometry(1.75, 0.065, 8, 6)),
     track(
       new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
@@ -398,22 +254,21 @@ export function createWebMixerIsland(): WebMixerIslandRig {
       })
     )
   );
-  firewallRing.position.z = 0.05;
+  firewallRing.position.z = 0.04;
   monolithGroup.add(firewallRing);
 
-  islandGroup.add(monolithGroup);
-
-  tagExhibit(islandGroup, 'web-mixer-island');
-  group.add(islandGroup);
+  phoneAnchor.add(monolithGroup);
+  tagExhibit(phoneAnchor, 'web-mixer-island');
+  group.add(phoneAnchor);
 
   // =========================================================================
-  // 2. ENCRYPTED X25519 + XChaCha20-Poly1305 LASER BEAM (MacBook <-> Web Island)
+  // 2. ENCRYPTED X25519 + XChaCha20-Poly1305 BEAM (Laptop <-> Desk Phone)
   // =========================================================================
   const beamCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-17.5, 4.6, -7.8),
-    new THREE.Vector3(-7.5, 9.8, 1.5),
-    new THREE.Vector3(2.8, 9.2, 9.5),
-    new THREE.Vector3(11.0, 5.1, 16.0),
+    new THREE.Vector3(-11.0, 2.6, -3.5),
+    new THREE.Vector3(-4.2, 6.8, 0.8),
+    new THREE.Vector3(3.0, 6.4, 3.8),
+    new THREE.Vector3(9.5, 2.5, 5.5),
   ]);
 
   const beamMat = track(
@@ -424,14 +279,14 @@ export function createWebMixerIsland(): WebMixerIslandRig {
     })
   );
   const beamTube = new THREE.Mesh(
-    track(new THREE.TubeGeometry(beamCurve, 56, 0.1, 8, false)),
+    track(new THREE.TubeGeometry(beamCurve, 56, 0.085, 8, false)),
     beamMat
   );
   tagExhibit(beamTube, 'web-mixer-island');
   group.add(beamTube);
 
   // Streaming violet encrypted packet motes
-  const moteGeo = track(new THREE.OctahedronGeometry(0.22, 0));
+  const moteGeo = track(new THREE.OctahedronGeometry(0.19, 0));
   const moteMat = track(
     new THREE.MeshBasicMaterial({
       color: 0xe879f9,
@@ -456,21 +311,40 @@ export function createWebMixerIsland(): WebMixerIslandRig {
   // UPDATE LOOP
   // =========================================================================
   let lastPairingCode = '';
-  let redrawTimer = 0;
   let lastWebPacketId = 0;
   let burstBoost = 0;
+  let revealProgress = 0;
 
-  function update(dt: number, elapsed: number, snap: VirtualDeckSnapshot): void {
+  function update(
+    dt: number,
+    elapsed: number,
+    snap: VirtualDeckSnapshot,
+    chapter: ChapterId
+  ): void {
+    const targetReveal = chapter >= 2 ? 1 : 0;
+    revealProgress = THREE.MathUtils.lerp(
+      revealProgress,
+      targetReveal,
+      1 - Math.exp(-5.5 * dt)
+    );
+    group.visible = revealProgress > 0.015;
+    if (!group.visible) return;
+
+    phoneAnchor.scale.setScalar(0.84 + revealProgress * 0.16);
+    phoneAnchor.position.y = (1 - revealProgress) * -1.4;
+
     // 1. Rotate floating 60 KB WASM Crystal & orbits
-    crystalPivot.position.y = 5.1 + Math.sin(elapsed * 1.7) * 0.32;
+    crystalPivot.position.y = 6.75 + Math.sin(elapsed * 1.7) * 0.28;
     wasmCrystal.rotation.y = elapsed * 0.85;
     crystalOrbit1.rotation.x = elapsed * 1.1;
     crystalOrbit1.rotation.y = elapsed * 0.55;
     crystalOrbit2.rotation.y = -elapsed * 0.9;
     crystalOrbit2.rotation.z = elapsed * 0.7;
 
-    // 2. Rotate Crow /ws Firewall Ring
+    // 2. Rotate Crow /ws Firewall Ring + subtle monolith hover
     firewallRing.rotation.z = elapsed * 0.55;
+    monolithGroup.position.y = 2.35 + Math.sin(elapsed * 1.4 + 0.8) * 0.12;
+    auraRing.scale.setScalar(1 + Math.sin(elapsed * 2.4) * 0.03);
 
     // 3. Refresh QR Monolith if pairingCode changed
     if (snap.pairingCode !== lastPairingCode) {
@@ -479,15 +353,7 @@ export function createWebMixerIsland(): WebMixerIslandRig {
       qrTex.needsUpdate = true;
     }
 
-    // 4. Redraw mini Web Mixer screens at ~12 Hz
-    redrawTimer += dt;
-    if (redrawTimer >= 0.085) {
-      redrawTimer = 0;
-      drawMiniWebMixer(mixerCanvas, snap);
-      mixerTex.needsUpdate = true;
-    }
-
-    // 5. Check for fresh web-to-host / host-to-web packets to boost laser intensity
+    // 4. Check for fresh web-to-host / host-to-web packets to boost beam intensity
     for (const pkt of snap.recentPackets) {
       if (
         pkt.id > lastWebPacketId &&
@@ -499,16 +365,17 @@ export function createWebMixerIsland(): WebMixerIslandRig {
     }
     burstBoost = Math.max(0, burstBoost - dt * 1.6);
 
-    beamMat.opacity = 0.28 + Math.sin(elapsed * 3.5) * 0.07 + burstBoost * 0.35;
+    beamMat.opacity =
+      (0.28 + Math.sin(elapsed * 3.5) * 0.07 + burstBoost * 0.35) * revealProgress;
 
-    // 6. Stream encrypted violet motes along the X25519 beam
+    // 5. Stream encrypted violet motes along the X25519 beam
     const speedMul = 1 + burstBoost * 2.2;
     for (const mote of motes) {
       mote.u = (mote.u + mote.dir * mote.speed * speedMul * dt + 1) % 1;
       beamCurve.getPoint(mote.u, mote.mesh.position);
       mote.mesh.rotation.y = elapsed * 2.4;
       const s = 0.85 + Math.sin(elapsed * 5 + mote.u * 12) * 0.2 + burstBoost * 0.35;
-      mote.mesh.scale.setScalar(s);
+      mote.mesh.scale.setScalar(s * revealProgress);
     }
   }
 

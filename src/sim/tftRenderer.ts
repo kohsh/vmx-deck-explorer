@@ -6,8 +6,45 @@ import type {
 } from '../types';
 import { VirtualDeckSim } from './virtualDeck';
 
+// Exact 320x240 pixel geometry from D:\dev\vmx-deck\src\client_core\client_ui.c
 const TFT_WIDTH = 320;
 const TFT_HEIGHT = 240;
+const UI_HEADER_H = 24;
+const UI_FOOTER_H = 24;
+const UI_BODY_Y = UI_HEADER_H; // 24
+const UI_BODY_H = TFT_HEIGHT - UI_HEADER_H - UI_FOOTER_H; // 192
+const UI_FOOTER_Y = TFT_HEIGHT - UI_FOOTER_H; // 216
+
+const UI_LIST_TOP_PAD = 4;
+const UI_LIST_PITCH = 37;
+const UI_LIST_CARD_H = 34;
+
+const UI_FADER_X0 = 8;
+const UI_FADER_PITCH = 78;
+const UI_FADER_CARD_W = 72;
+
+const UI_FOCUS_CARD_H = 180;
+
+// Authentic RGB565-inspired palette matching VMXDECK_COL_* in client_ui.c
+const COL = {
+  bg: '#080d16',
+  header: '#0e1625',
+  card: '#111b2c',
+  cardSel: '#172942',
+  border: '#24354f',
+  track: '#0b1220',
+  cyan: '#22d3ee',
+  indigo: '#818cf8',
+  green: '#22c55e',
+  greenDark: '#0b3822',
+  amber: '#f59e0b',
+  amberDark: '#4a2b06',
+  red: '#ef4444',
+  redDark: '#471015',
+  text: '#e2e8f0',
+  textDim: '#8899b0',
+  white: '#ffffff',
+};
 
 const BOARD_SHORT_TAGS: Record<BoardId, string> = {
   stm32f411ce_blackpill: 'F411',
@@ -18,26 +55,40 @@ const BOARD_SHORT_TAGS: Record<BoardId, string> = {
   esp32s3_feather: 'ESPS3',
 };
 
-const FADER_LABELS: Record<string, string> = {
-  'sess-music': 'SPOT',
-  'sess-browser': 'SAFA',
-  'sess-call': 'MEET',
-  'sess-game': 'GAME',
-  'sess-system': 'SYS',
-};
-
 type FlattenedItem =
   | { kind: 'device'; item: AudioDeviceState }
   | { kind: 'session'; item: AudioSessionState };
+
+function drawRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
 
 function truncateText(text: string, maxChars: number): string {
   return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1)}…`;
 }
 
 function vuSegmentColor(frac: number): string {
-  if (frac > 0.85) return '#ef4444';
-  if (frac > 0.65) return '#f59e0b';
-  return '#22c55e';
+  if (frac > 0.85) return COL.red;
+  if (frac > 0.65) return COL.amber;
+  return COL.green;
 }
 
 export class TftScreenRenderer {
@@ -58,8 +109,8 @@ export class TftScreenRenderer {
     ctx.save();
     ctx.textBaseline = 'middle';
 
-    // Base ST7789 IPS obsidian backdrop
-    ctx.fillStyle = '#070b12';
+    // Base ST7789 IPS backdrop (VMXDECK_COL_BG)
+    ctx.fillStyle = COL.bg;
     ctx.fillRect(0, 0, TFT_WIDTH, TFT_HEIGHT);
 
     if (snap.displaySleeping) {
@@ -71,7 +122,10 @@ export class TftScreenRenderer {
     if (snap.bootloaderState !== 'APP_CONFIRMED') {
       this.renderBootloaderScreen(ctx, snap, timeSec);
     } else {
-      this.renderStatusBar(ctx, snap);
+      // Exact 24px header band (y = 0..24)
+      this.renderHeaderBand(ctx, snap);
+
+      // Exact 192px body band (y = 24..216)
       switch (snap.screenMode) {
         case 'MIXER_LIST':
           this.renderMixerList(ctx, snap);
@@ -89,6 +143,9 @@ export class TftScreenRenderer {
           this.renderDiagnostics(ctx, snap, timeSec);
           break;
       }
+
+      // Exact 24px footer band (y = 216..240)
+      this.renderFooterBand(ctx, snap);
     }
 
     // Backlight dimming overlay
@@ -134,73 +191,76 @@ export class TftScreenRenderer {
   ): void {
     const isRejected = snap.bootloaderState === 'SIGNATURE_REJECTED';
     const isRollback = snap.bootloaderState === 'ROLLBACK_RECOVERY';
-    const accent = isRejected ? '#ef4444' : isRollback ? '#f59e0b' : '#38bdf8';
+    const accent = isRejected ? COL.red : isRollback ? COL.amber : COL.cyan;
 
-    // Top bootloader header
+    // 24px Bootloader Header
     ctx.fillStyle = isRejected ? '#3b0b12' : isRollback ? '#362206' : '#0c1f35';
-    ctx.fillRect(0, 0, TFT_WIDTH, 28);
+    ctx.fillRect(0, 0, TFT_WIDTH, UI_HEADER_H - 1);
     ctx.fillStyle = accent;
-    ctx.fillRect(0, 27, TFT_WIDTH, 2);
+    ctx.fillRect(0, UI_HEADER_H - 1, TFT_WIDTH, 1);
 
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = COL.white;
     ctx.font = 'bold 12px monospace';
-    ctx.fillText('VMXD BOOTLOADER', 10, 14);
+    ctx.fillText('VMXD BOOTLOADER', 8, 12);
 
+    drawRoundRect(ctx, TFT_WIDTH - 62, 4, 54, 16, 3);
+    ctx.fillStyle = isRejected ? COL.redDark : COL.amberDark;
+    ctx.fill();
     ctx.fillStyle = accent;
-    ctx.font = 'bold 11px monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(`VXB- ${BOARD_SHORT_TAGS[snap.activeBoard]}`, TFT_WIDTH - 10, 14);
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('BOOT', TFT_WIDTH - 35, 12);
     ctx.textAlign = 'left';
 
     // Security / Ed25519 badge panel
-    ctx.fillStyle = '#0f172a';
+    drawRoundRect(ctx, 12, 36, TFT_WIDTH - 24, 52, 4);
+    ctx.fillStyle = COL.card;
+    ctx.fill();
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.5;
-    ctx.fillRect(12, 40, TFT_WIDTH - 24, 52);
-    ctx.strokeRect(12, 40, TFT_WIDTH - 24, 52);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
 
-    // Shield icon
     const sx = 34;
-    const sy = 66;
+    const sy = 62;
     ctx.fillStyle = accent;
     ctx.beginPath();
-    ctx.moveTo(sx, sy - 14);
-    ctx.lineTo(sx + 12, sy - 9);
-    ctx.lineTo(sx + 10, sy + 5);
-    ctx.lineTo(sx, sy + 14);
-    ctx.lineTo(sx - 10, sy + 5);
-    ctx.lineTo(sx - 12, sy - 9);
+    ctx.moveTo(sx, sy - 13);
+    ctx.lineTo(sx + 11, sy - 8);
+    ctx.lineTo(sx + 9, sy + 5);
+    ctx.lineTo(sx, sy + 13);
+    ctx.lineTo(sx - 9, sy + 5);
+    ctx.lineTo(sx - 11, sy - 8);
     ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = '#070b12';
-    ctx.font = 'bold 11px monospace';
+    ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
     ctx.fillText(isRejected ? 'X' : isRollback ? '!' : 'OK', sx, sy + 1);
     ctx.textAlign = 'left';
 
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 12px monospace';
+    ctx.fillStyle = COL.white;
+    ctx.font = 'bold 11.5px monospace';
     const title = isRejected
       ? 'SIGNATURE REJECTED'
       : isRollback
         ? 'ROLLBACK RECOVERY'
         : `STATE: ${snap.bootloaderState}`;
-    ctx.fillText(title, 56, 57);
+    ctx.fillText(title, 54, 53);
 
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = COL.textDim;
     ctx.font = '10px monospace';
-    ctx.fillText('EMBR v2 • Ed25519 PubKey Pinned', 56, 75);
+    ctx.fillText(`EMBR v2 • Ed25519 • ${BOARD_SHORT_TAGS[snap.activeBoard]}`, 54, 71);
 
     // Progress bar
     const barX = 14;
-    const barY = 108;
+    const barY = 102;
     const barW = TFT_WIDTH - 28;
     const barH = 22;
 
-    ctx.fillStyle = '#111c2d';
+    ctx.fillStyle = COL.track;
     ctx.fillRect(barX, barY, barW, barH);
-    ctx.strokeStyle = '#334155';
+    ctx.strokeStyle = COL.border;
     ctx.lineWidth = 1;
     ctx.strokeRect(barX, barY, barW, barH);
 
@@ -208,7 +268,6 @@ export class TftScreenRenderer {
     ctx.fillStyle = accent;
     ctx.fillRect(barX + 2, barY + 2, fillW, barH - 4);
 
-    // Shimmer pulse while busy
     if (
       snap.bootloaderState === 'ERASING' ||
       snap.bootloaderState === 'UPLOADING' ||
@@ -220,18 +279,18 @@ export class TftScreenRenderer {
       ctx.fillRect(Math.min(barX + fillW - 8, shimmerX), barY + 2, 10, barH - 4);
     }
 
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = COL.white;
     ctx.font = 'bold 11px monospace';
     ctx.textAlign = 'center';
     ctx.fillText(`${Math.round(snap.bootloaderProgress)}%`, TFT_WIDTH / 2, barY + barH / 2);
     ctx.textAlign = 'left';
 
-    // Wrapped bootloader message
-    ctx.fillStyle = isRejected ? '#fca5a5' : isRollback ? '#fde68a' : '#cbd5e1';
+    // Bootloader message
+    ctx.fillStyle = isRejected ? '#fca5a5' : isRollback ? '#fde68a' : COL.text;
     ctx.font = '10px monospace';
     const words = snap.bootloaderMessage.split(' ');
     let line = '';
-    let y = 148;
+    let y = 142;
     for (const word of words) {
       const test = line ? `${line} ${word}` : word;
       if (test.length > 42) {
@@ -246,66 +305,108 @@ export class TftScreenRenderer {
       ctx.fillText(line, 14, y);
     }
 
-    // Bottom footer
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, TFT_HEIGHT - 22, TFT_WIDTH, 22);
-    ctx.fillStyle = '#64748b';
-    ctx.font = '10px monospace';
-    ctx.fillText(`Board: ${snap.activeBoard}`, 10, TFT_HEIGHT - 11);
+    // Exact 24px footer band
+    ctx.fillStyle = COL.border;
+    ctx.fillRect(0, UI_FOOTER_Y, TFT_WIDTH, 1);
+    ctx.fillStyle = COL.header;
+    ctx.fillRect(0, UI_FOOTER_Y + 1, TFT_WIDTH, UI_FOOTER_H - 1);
+    ctx.fillStyle = COL.textDim;
+    ctx.font = '9.5px monospace';
+    ctx.fillText(`BOARD:${snap.activeBoard}`, 8, UI_FOOTER_Y + 12);
   }
 
-  private renderStatusBar(ctx: CanvasRenderingContext2D, snap: VirtualDeckSnapshot): void {
-    ctx.fillStyle = '#0e1624';
-    ctx.fillRect(0, 0, TFT_WIDTH, 24);
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(0, 23, TFT_WIDTH, 1);
+  // Exact 24px header band (23px dark slate fill + 1px divider)
+  private renderHeaderBand(ctx: CanvasRenderingContext2D, snap: VirtualDeckSnapshot): void {
+    ctx.fillStyle = COL.header;
+    ctx.fillRect(0, 0, TFT_WIDTH, UI_HEADER_H - 1);
+    ctx.fillStyle = COL.border;
+    ctx.fillRect(0, UI_HEADER_H - 1, TFT_WIDTH, 1);
 
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = 'bold 11px monospace';
-    ctx.fillText('VMX DECK', 8, 12);
+    // Title left: "VMX"
+    ctx.fillStyle = COL.cyan;
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText('VMX', 8, 12);
 
-    // Mode pill
-    const modeLabel =
-      snap.screenMode === 'DIAGNOSTICS'
-        ? `DIAG ${snap.diagnosticsPage + 1}/5`
-        : snap.screenMode === 'MIXER_LIST'
-          ? 'MIXER'
-          : snap.screenMode === 'FOCUS_VU'
-            ? 'FOCUS'
-            : snap.screenMode === 'FADER_BANK'
-              ? 'FADERS'
-              : 'SETTINGS';
+    // Mode pill (matching client_ui.c x=54..140, y=4..20)
+    const modeInfo: Record<VirtualDeckSnapshot['screenMode'], { name: string; idx: number }> = {
+      MIXER_LIST: { name: 'MIXER LIST', idx: 1 },
+      FOCUS_VU: { name: 'FOCUS VU', idx: 2 },
+      FADER_BANK: { name: 'FADER BANK', idx: 3 },
+      SETTINGS: { name: 'SETTINGS', idx: 4 },
+      DIAGNOSTICS: { name: 'DIAGNOSTICS', idx: 5 },
+    };
+    const info = modeInfo[snap.screenMode];
 
-    ctx.fillStyle = '#172554';
-    ctx.fillRect(114, 4, 84, 16);
-    ctx.strokeStyle = '#3b82f6';
+    drawRoundRect(ctx, 50, 4, 92, 16, 3);
+    ctx.fillStyle = COL.card;
+    ctx.fill();
+    ctx.strokeStyle = COL.cyan;
     ctx.lineWidth = 1;
-    ctx.strokeRect(114, 4, 84, 16);
+    ctx.stroke();
 
-    ctx.fillStyle = '#dbeafe';
+    ctx.fillStyle = COL.text;
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(modeLabel, 156, 12);
+    ctx.fillText(info.name, 96, 12.5);
     ctx.textAlign = 'left';
 
-    // Board tag + link status LED
-    const boardTag = BOARD_SHORT_TAGS[snap.activeBoard];
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 10px monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(boardTag, TFT_WIDTH - 22, 12);
-    ctx.textAlign = 'left';
+    // Mode index badge (1/5 .. 5/5) + Board tag
+    ctx.fillStyle = COL.textDim;
+    ctx.font = '10px monospace';
+    ctx.fillText(`${info.idx}/5`, 148, 12.5);
+    ctx.fillText(BOARD_SHORT_TAGS[snap.activeBoard], 180, 12.5);
 
-    const linkColor =
+    // Right-aligned link pill: READY / SYNC / BOOT
+    const linkLabel =
       snap.linkState === 'READY'
-        ? '#22c55e'
+        ? 'READY'
+        : snap.linkState === 'BOOTLOADER'
+          ? 'BOOT'
+          : snap.linkState === 'SYNCING'
+            ? 'SYNC'
+            : snap.linkState === 'HANDSHAKING'
+              ? 'HELLO'
+              : 'SUSP';
+    const pillBg =
+      snap.linkState === 'READY'
+        ? COL.greenDark
         : snap.linkState === 'SUSPENDED'
-          ? '#f59e0b'
-          : '#38bdf8';
-    ctx.fillStyle = linkColor;
-    ctx.beginPath();
-    ctx.arc(TFT_WIDTH - 11, 12, 4, 0, Math.PI * 2);
+          ? COL.redDark
+          : COL.amberDark;
+    const pillFg =
+      snap.linkState === 'READY'
+        ? COL.green
+        : snap.linkState === 'SUSPENDED'
+          ? COL.red
+          : COL.amber;
+
+    drawRoundRect(ctx, TFT_WIDTH - 64, 4, 56, 16, 3);
+    ctx.fillStyle = pillBg;
     ctx.fill();
+    ctx.fillStyle = pillFg;
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(linkLabel, TFT_WIDTH - 36, 12.5);
+    ctx.textAlign = 'left';
+  }
+
+  // Exact 24px footer band (1px border + 23px fill)
+  private renderFooterBand(ctx: CanvasRenderingContext2D, snap: VirtualDeckSnapshot): void {
+    ctx.fillStyle = COL.border;
+    ctx.fillRect(0, UI_FOOTER_Y, TFT_WIDTH, 1);
+    ctx.fillStyle = COL.header;
+    ctx.fillRect(0, UI_FOOTER_Y + 1, TFT_WIDTH, UI_FOOTER_H - 1);
+
+    let hint = 'K1:NAV/MODE   K2:VOL/MUTE   HOLD K1:SLEEP';
+    if (snap.screenMode === 'SETTINGS') {
+      hint = 'K1:ROW/MODE   K2:ADJUST/APPLY';
+    } else if (snap.screenMode === 'DIAGNOSTICS') {
+      hint = 'K1:PAGE/MODE  K2:PING';
+    }
+
+    ctx.fillStyle = COL.textDim;
+    ctx.font = '9.5px monospace';
+    ctx.fillText(hint, 8, UI_FOOTER_Y + 12.5);
   }
 
   private getFlattenedItems(snap: VirtualDeckSnapshot): FlattenedItem[] {
@@ -315,11 +416,81 @@ export class TftScreenRenderer {
     ];
   }
 
+  private drawPercent(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    volume: number,
+    normalColor: string,
+    font: string,
+    align: CanvasTextAlign = 'right',
+  ): void {
+    const pct = Math.round(volume * 100);
+    const label = `${pct}%`;
+    ctx.font = font;
+
+    if (pct > 100) {
+      const tw = ctx.measureText(label).width;
+      const boxW = tw + 8;
+      const boxH = 13;
+      const bx = align === 'right' ? x - boxW + 3 : align === 'center' ? x - boxW / 2 : x - 4;
+      ctx.fillStyle = COL.redDark;
+      ctx.fillRect(bx, y - boxH / 2, boxW, boxH);
+      ctx.fillStyle = COL.red;
+    } else {
+      ctx.fillStyle = normalColor;
+    }
+    ctx.textAlign = align;
+    ctx.fillText(label, x, y);
+    ctx.textAlign = 'left';
+  }
+
+  private drawVuBarH(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    peak: number,
+    peakHold: number,
+    muted: boolean,
+  ): void {
+    ctx.fillStyle = COL.track;
+    ctx.fillRect(x, y, w, h);
+
+    if (!muted && peak > 0.005) {
+      const fillW = Math.round(w * Math.min(1, peak));
+      const gW = Math.min(fillW, Math.round(w * 0.65));
+      const aW = Math.min(fillW, Math.round(w * 0.85)) - gW;
+      const rW = fillW - gW - Math.max(0, aW);
+
+      if (gW > 0) {
+        ctx.fillStyle = COL.green;
+        ctx.fillRect(x, y, gW, h);
+      }
+      if (aW > 0) {
+        ctx.fillStyle = COL.amber;
+        ctx.fillRect(x + gW, y, aW, h);
+      }
+      if (rW > 0) {
+        ctx.fillStyle = COL.red;
+        ctx.fillRect(x + gW + aW, y, rW, h);
+      }
+    }
+
+    if (!muted && peakHold > 0.02) {
+      const holdX = x + Math.min(w - 2, Math.round(w * Math.min(1, peakHold)));
+      ctx.fillStyle = COL.white;
+      ctx.fillRect(holdX, y, 2, h);
+    }
+  }
+
+  // MODE 1: MIXER_LIST — 5 crisp rounded cards (34px tall, 37px pitch, y = 28..213)
   private renderMixerList(ctx: CanvasRenderingContext2D, snap: VirtualDeckSnapshot): void {
     const items = this.getFlattenedItems(snap);
-    const visibleRows = 6;
-    const rowH = 35;
-    const startY = 26;
+    const visibleRows = 5;
+    const listTop = UI_BODY_Y + UI_LIST_TOP_PAD; // 28
+    const cardW = TFT_WIDTH - 18; // 302
 
     const maxOffset = Math.max(0, items.length - visibleRows);
     const scrollOffset = Math.max(0, Math.min(maxOffset, snap.selectedIndex - 2));
@@ -329,487 +500,512 @@ export class TftScreenRenderer {
       if (idx >= items.length) break;
 
       const entry = items[idx];
-      const y = startY + row * rowH;
+      const ry = listTop + row * UI_LIST_PITCH;
       const selected = idx === snap.selectedIndex;
 
-      ctx.fillStyle = selected ? '#132238' : row % 2 === 0 ? '#090e17' : '#0b121e';
-      ctx.fillRect(4, y, TFT_WIDTH - 8, rowH - 2);
+      drawRoundRect(ctx, 6, ry, cardW, UI_LIST_CARD_H, 4);
+      ctx.fillStyle = selected ? COL.cardSel : COL.card;
+      ctx.fill();
+      ctx.strokeStyle = selected ? COL.cyan : COL.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
 
-      if (selected) {
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(4, y, 3, rowH - 2);
-      }
-
-      // Badge / dot
-      if (entry.kind === 'device') {
-        ctx.fillStyle = entry.item.isDefault ? '#38bdf8' : '#64748b';
-        ctx.font = 'bold 9px monospace';
-        ctx.fillText(entry.item.isDefault ? 'OUT*' : 'OUT ', 12, y + 10);
-      } else {
-        ctx.fillStyle = entry.item.synthColor;
-        ctx.beginPath();
-        ctx.arc(17, y + 10, 4, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      // Tag: D* / D / S
+      const isDev = entry.kind === 'device';
+      const tag = isDev ? (entry.item.isDefault ? 'D*' : 'D ') : 'S ';
+      ctx.fillStyle = isDev ? COL.cyan : COL.indigo;
+      ctx.font = 'bold 9.5px monospace';
+      ctx.fillText(tag, 12, ry + 9);
 
       // Name
-      ctx.fillStyle = selected ? '#f8fafc' : '#cbd5e1';
-      ctx.font = selected ? 'bold 11px monospace' : '11px monospace';
-      ctx.fillText(truncateText(entry.item.name, 22), 38, y + 10);
+      ctx.fillStyle = selected ? COL.white : COL.text;
+      ctx.font = selected ? 'bold 10.5px monospace' : '10.5px monospace';
+      ctx.fillText(truncateText(entry.item.name, 26), 30, ry + 9);
 
-      // Mute badge + % text
-      const pct = Math.round(entry.item.volume * 100);
+      // Right value: MUTE or % (red pill above 100%)
       if (entry.item.muted) {
-        ctx.fillStyle = '#dc2626';
-        ctx.fillRect(TFT_WIDTH - 72, y + 3, 22, 13);
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 9px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('M', TFT_WIDTH - 61, y + 10);
+        ctx.fillStyle = COL.red;
+        ctx.font = 'bold 10px monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText('MUTE', 6 + cardW - 6, ry + 9);
         ctx.textAlign = 'left';
+      } else {
+        this.drawPercent(
+          ctx,
+          6 + cardW - 6,
+          ry + 9,
+          entry.item.volume,
+          COL.text,
+          'bold 10px monospace',
+          'right',
+        );
       }
 
-      ctx.fillStyle = pct > 100 ? '#e879f9' : entry.item.muted ? '#64748b' : '#f8fafc';
-      ctx.font = 'bold 11px monospace';
-      ctx.textAlign = 'right';
-      ctx.fillText(`${pct}%`, TFT_WIDTH - 10, y + 10);
-      ctx.textAlign = 'left';
-
-      // Volume bar (with >100% magenta Linux PipeWire boost zone)
+      // Volume bar (7px)
       const barX = 12;
-      const barW = TFT_WIDTH - 24;
-      const volY = y + 19;
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(barX, volY, barW, 5);
-
-      const maxScale = snap.maxVolume;
-      const normalRatio = Math.min(1, entry.item.volume) / maxScale;
-      ctx.fillStyle = entry.item.muted
-        ? '#475569'
-        : entry.kind === 'session'
-          ? entry.item.synthColor
-          : '#38bdf8';
-      ctx.fillRect(barX, volY, Math.round(barW * normalRatio), 5);
-
-      if (entry.item.volume > 1.0 && maxScale > 1.0) {
-        const startBoostX = barX + Math.round((barW * 1.0) / maxScale);
-        const boostW = Math.round((barW * (entry.item.volume - 1.0)) / maxScale);
-        ctx.fillStyle = '#e879f9';
-        ctx.fillRect(startBoostX, volY, boostW, 5);
+      const barW = TFT_WIDTH - 32; // 288
+      const volW = Math.round(barW * Math.min(1, entry.item.volume / snap.maxVolume));
+      ctx.fillStyle = COL.track;
+      ctx.fillRect(barX, ry + 16, barW, 7);
+      if (volW > 0) {
+        ctx.fillStyle = entry.item.muted
+          ? COL.red
+          : entry.item.volume > 1.0
+            ? COL.red
+            : isDev
+              ? COL.cyan
+              : COL.indigo;
+        ctx.fillRect(barX, ry + 16, volW, 7);
       }
 
-      // Live VU meter + peak hold tick
-      const vuY = y + 26;
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(barX, vuY, barW, 4);
-      const vuW = Math.round(barW * Math.min(1, entry.item.peak));
-      if (vuW > 0) {
-        ctx.fillStyle = vuSegmentColor(entry.item.peak);
-        ctx.fillRect(barX, vuY, vuW, 4);
-      }
-      if (entry.item.peakHold > 0.02) {
-        const holdX = barX + Math.min(barW - 2, Math.round(barW * entry.item.peakHold));
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(holdX, vuY, 2, 4);
-      }
+      // Live peak bar + hold pip (5px)
+      this.drawVuBarH(
+        ctx,
+        barX,
+        ry + 25,
+        barW,
+        5,
+        entry.item.peak,
+        entry.item.peakHold,
+        entry.item.muted,
+      );
+    }
+
+    // Right-edge scrollbar when items.length > 5
+    if (items.length > visibleRows) {
+      const trackX = TFT_WIDTH - 8;
+      const trackH = visibleRows * UI_LIST_PITCH - (UI_LIST_PITCH - UI_LIST_CARD_H);
+      ctx.fillStyle = COL.track;
+      ctx.fillRect(trackX, listTop, 4, trackH);
+      const thumbH = Math.max(16, Math.round((trackH * visibleRows) / items.length));
+      const thumbY = listTop + Math.round(((trackH - thumbH) * scrollOffset) / maxOffset);
+      ctx.fillStyle = COL.cyan;
+      ctx.fillRect(trackX, thumbY, 4, thumbH);
     }
   }
 
+  // MODE 2: FOCUS_VU — 180px tall studio focus card centered in 192px body
   private renderFocusVu(ctx: CanvasRenderingContext2D, snap: VirtualDeckSnapshot): void {
     const items = this.getFlattenedItems(snap);
     const entry = items[Math.min(snap.selectedIndex, items.length - 1)];
     if (!entry) return;
 
-    const accent = entry.kind === 'session' ? entry.item.synthColor : '#38bdf8';
-    const pct = Math.round(entry.item.volume * 100);
+    const isDev = entry.kind === 'device';
+    const accent = isDev ? COL.cyan : COL.indigo;
+    const cy = UI_BODY_Y + Math.floor((UI_BODY_H - UI_FOCUS_CARD_H) / 2); // 30
     const uqHex = `0x${VirtualDeckSim.floatToUq115(entry.item.volume).toString(16).toUpperCase().padStart(4, '0')}`;
 
-    // Title & subtitle
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 14px monospace';
-    ctx.fillText(truncateText(entry.item.name, 26), 12, 42);
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '10px monospace';
-    const subtitle =
-      entry.kind === 'device'
-        ? `OUTPUT HANDLE #${entry.item.handle} • ${entry.item.isDefault ? 'DEFAULT' : 'AUX'}`
-        : `PID ${entry.item.pid} • HANDLE #${entry.item.handle} • ${snap.hostPlatform}`;
-    ctx.fillText(subtitle, 12, 58);
-
-    // Radial VU gauge on left
-    const cx = 78;
-    const cy = 128;
-    const r = 44;
-    const startAngle = Math.PI * 0.78;
-    const sweepAngle = Math.PI * 1.44;
-
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, startAngle, startAngle + sweepAngle);
+    drawRoundRect(ctx, 10, cy, TFT_WIDTH - 20, UI_FOCUS_CARD_H, 5);
+    ctx.fillStyle = COL.card;
+    ctx.fill();
+    ctx.strokeStyle = entry.item.muted ? COL.red : accent;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    const peakAngle = startAngle + sweepAngle * Math.min(1, entry.item.peak);
-    ctx.strokeStyle = entry.item.muted ? '#475569' : vuSegmentColor(entry.item.peak);
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, startAngle, peakAngle);
-    ctx.stroke();
-
-    // White peak-hold marker on arc
-    const holdAngle = startAngle + sweepAngle * Math.min(1, entry.item.peakHold);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(holdAngle) * (r - 8), cy + Math.sin(holdAngle) * (r - 8));
-    ctx.lineTo(cx + Math.cos(holdAngle) * (r + 8), cy + Math.sin(holdAngle) * (r + 8));
-    ctx.stroke();
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 10px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('PEAK', cx, cy - 6);
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 13px monospace';
-    ctx.fillText(`${Math.round(entry.item.peak * 100)}%`, cx, cy + 10);
-    ctx.textAlign = 'left';
-
-    // Big percentage & UQ1.15 on right
-    ctx.fillStyle = pct > 100 ? '#e879f9' : entry.item.muted ? '#64748b' : '#f8fafc';
-    ctx.font = 'bold 38px monospace';
-    ctx.fillText(`${pct}%`, 154, 108);
-
+    // Subtitle
+    const subtitle = isDev
+      ? entry.item.isDefault
+        ? 'DEFAULT OUTPUT DEVICE'
+        : 'AUDIO OUTPUT DEVICE'
+      : `AUDIO SESSION • PID ${entry.item.pid}`;
     ctx.fillStyle = accent;
-    ctx.font = 'bold 11px monospace';
-    ctx.fillText(`UQ1.15: ${uqHex}`, 156, 136);
+    ctx.font = 'bold 9.5px monospace';
+    ctx.fillText(subtitle, 20, cy + 12);
 
-    // Mute status pill
-    ctx.fillStyle = entry.item.muted ? '#dc2626' : '#065f46';
-    ctx.fillRect(156, 148, 86, 20);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 11px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(entry.item.muted ? 'MUTED' : 'ACTIVE', 199, 158);
-    ctx.textAlign = 'left';
+    // Large channel title
+    ctx.fillStyle = COL.white;
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(truncateText(entry.item.name, 26), 20, cy + 30);
 
-    // Bottom 24-segment horizontal LED VU meter
-    const segCount = 24;
-    const segGap = 3;
-    const totalW = TFT_WIDTH - 24;
-    const segW = Math.floor((totalW - segGap * (segCount - 1)) / segCount);
-    const segY = 192;
-    const segH = 22;
+    // Giant percentage readout + UQ1.15 hex + MUTE badge
+    if (entry.item.muted) {
+      ctx.fillStyle = COL.textDim;
+      ctx.font = 'bold 28px monospace';
+      ctx.fillText(`${Math.round(entry.item.volume * 100)}%`, 20, cy + 60);
 
-    const litCount = Math.round(entry.item.peak * segCount);
-    const holdIdx = Math.min(segCount - 1, Math.floor(entry.item.peakHold * segCount));
-
-    for (let i = 0; i < segCount; i++) {
-      const sx = 12 + i * (segW + segGap);
-      const frac = (i + 1) / segCount;
-      if (i < litCount && !entry.item.muted) {
-        ctx.fillStyle = vuSegmentColor(frac);
-      } else {
-        ctx.fillStyle = '#141e30';
-      }
-      ctx.fillRect(sx, segY, segW, segH);
-
-      if (i === holdIdx && entry.item.peakHold > 0.03) {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(sx, segY - 3, segW, 3);
-      }
-    }
-
-    ctx.fillStyle = '#64748b';
-    ctx.font = '9px monospace';
-    ctx.fillText('-inf', 12, 226);
-    ctx.textAlign = 'center';
-    ctx.fillText('-12dB', TFT_WIDTH / 2, 226);
-    ctx.textAlign = 'right';
-    ctx.fillText('0dBFS', TFT_WIDTH - 12, 226);
-    ctx.textAlign = 'left';
-  }
-
-  private renderFaderBank(ctx: CanvasRenderingContext2D, snap: VirtualDeckSnapshot): void {
-    const sessions = snap.sessions;
-    const colCount = sessions.length;
-    const colW = Math.floor((TFT_WIDTH - 16) / colCount);
-    const selectedSessIdx = snap.selectedIndex - snap.devices.length;
-
-    for (let i = 0; i < colCount; i++) {
-      const sess = sessions[i];
-      const x = 8 + i * colW;
-      const isSelected = i === selectedSessIdx;
-
-      ctx.fillStyle = isSelected ? '#132238' : '#0b111c';
-      ctx.fillRect(x + 2, 30, colW - 4, 202);
-      if (isSelected) {
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(x + 2, 30, colW - 4, 202);
-      }
-
-      // Label
-      ctx.fillStyle = isSelected ? '#f8fafc' : sess.synthColor;
-      ctx.font = 'bold 10px monospace';
+      drawRoundRect(ctx, TFT_WIDTH - 116, cy + 47, 94, 24, 4);
+      ctx.fillStyle = COL.redDark;
+      ctx.fill();
+      ctx.strokeStyle = COL.red;
+      ctx.stroke();
+      ctx.fillStyle = COL.red;
+      ctx.font = 'bold 13px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(FADER_LABELS[sess.id] ?? `CH${i + 1}`, x + colW / 2, 43);
-
-      // Fader track + live vertical VU column
-      const trackTop = 56;
-      const trackH = 138;
-      const faderX = x + 14;
-      const vuX = x + colW - 22;
-
-      // Boost region indicator on Linux
-      if (snap.maxVolume > 1.0) {
-        const boostH = Math.round(trackH * (0.5 / 1.5));
-        ctx.fillStyle = 'rgba(232, 121, 249, 0.16)';
-        ctx.fillRect(faderX - 4, trackTop, 14, boostH);
+      ctx.fillText('MUTED', TFT_WIDTH - 69, cy + 59.5);
+      ctx.textAlign = 'left';
+    } else {
+      const pct = Math.round(entry.item.volume * 100);
+      if (pct > 100) {
+        drawRoundRect(ctx, 18, cy + 44, 86, 30, 4);
+        ctx.fillStyle = COL.redDark;
+        ctx.fill();
+        ctx.fillStyle = COL.red;
+      } else {
+        ctx.fillStyle = COL.white;
       }
+      ctx.font = 'bold 28px monospace';
+      ctx.fillText(`${pct}%`, 22, cy + 60);
 
-      // Fader slot
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(faderX, trackTop, 6, trackH);
-
-      const volFrac = Math.min(1, sess.volume / snap.maxVolume);
-      const fillH = Math.round(trackH * volFrac);
-      ctx.fillStyle = sess.muted ? '#475569' : sess.volume > 1.0 ? '#e879f9' : sess.synthColor;
-      ctx.fillRect(faderX, trackTop + trackH - fillH, 6, fillH);
-
-      // Fader knob cap
-      const capY = trackTop + trackH - fillH;
-      ctx.fillStyle = isSelected ? '#f8fafc' : '#cbd5e1';
-      ctx.fillRect(faderX - 5, capY - 4, 16, 8);
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(faderX - 4, capY - 1, 14, 2);
-
-      // Live vertical VU column
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(vuX, trackTop, 10, trackH);
-      const vuH = Math.round(trackH * Math.min(1, sess.peak));
-      if (vuH > 0 && !sess.muted) {
-        ctx.fillStyle = vuSegmentColor(sess.peak);
-        ctx.fillRect(vuX, trackTop + trackH - vuH, 10, vuH);
-      }
-      if (sess.peakHold > 0.02) {
-        const holdY = trackTop + trackH - Math.round(trackH * Math.min(1, sess.peakHold));
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(vuX - 1, holdY, 12, 2);
-      }
-
-      // Bottom percentage or MUTE
-      const pct = Math.round(sess.volume * 100);
-      ctx.fillStyle = sess.muted ? '#ef4444' : pct > 100 ? '#e879f9' : '#e2e8f0';
-      ctx.font = 'bold 10px monospace';
-      ctx.fillText(sess.muted ? 'MUTE' : `${pct}%`, x + colW / 2, 214);
+      ctx.fillStyle = COL.textDim;
+      ctx.font = 'bold 10.5px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`UQ1.15 ${uqHex}`, TFT_WIDTH - 20, cy + 58);
       ctx.textAlign = 'left';
     }
+
+    // Thick volume bar
+    const barW = TFT_WIDTH - 40; // 280
+    ctx.fillStyle = COL.textDim;
+    ctx.font = '9px monospace';
+    ctx.fillText('VOLUME', 20, cy + 84);
+
+    ctx.fillStyle = COL.track;
+    ctx.fillRect(20, cy + 92, barW, 18);
+    const volW = Math.round(barW * Math.min(1, entry.item.volume / snap.maxVolume));
+    if (volW > 0) {
+      ctx.fillStyle = entry.item.muted ? COL.red : accent;
+      ctx.fillRect(20, cy + 92, volW, 18);
+    }
+    ctx.strokeStyle = COL.border;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(20, cy + 92, barW, 18);
+
+    // Segmented green/amber/red VU meter with white hold marker
+    ctx.fillStyle = COL.textDim;
+    ctx.font = '9px monospace';
+    ctx.fillText('PEAK METER', 20, cy + 120);
+
+    const segY = cy + 128;
+    const segH = 26;
+    ctx.fillStyle = COL.track;
+    ctx.fillRect(20, segY, barW, segH);
+
+    const segCount = 28;
+    const gap = 2;
+    const segW = Math.floor((barW - 4 - gap * (segCount - 1)) / segCount);
+    const lit = entry.item.muted ? 0 : Math.round(Math.min(1, entry.item.peak) * segCount);
+    const holdIdx = entry.item.muted
+      ? -1
+      : Math.min(segCount - 1, Math.floor(Math.min(1, entry.item.peakHold) * segCount));
+
+    for (let i = 0; i < segCount; i++) {
+      const sx = 22 + i * (segW + gap);
+      const frac = (i + 1) / segCount;
+      ctx.fillStyle = i < lit ? vuSegmentColor(frac) : '#131f33';
+      ctx.fillRect(sx, segY + 2, segW, segH - 4);
+      if (i === holdIdx && entry.item.peakHold > 0.03) {
+        ctx.fillStyle = COL.white;
+        ctx.fillRect(sx, segY + 2, segW, segH - 4);
+      }
+    }
+    ctx.strokeStyle = COL.border;
+    ctx.strokeRect(20, segY, barW, segH);
+
+    // Scale markings matching client_ui.c
+    const scaleY = cy + 165;
+    ctx.fillStyle = COL.textDim;
+    ctx.font = '9px monospace';
+    ctx.fillText('-inf', 20, scaleY);
+    ctx.fillText('-12dB', 20 + Math.round((barW * 90) / 280), scaleY);
+    ctx.fillStyle = COL.amber;
+    ctx.fillText('-6dB', 20 + Math.round((barW * 184) / 280), scaleY);
+    ctx.fillStyle = COL.red;
+    ctx.textAlign = 'right';
+    ctx.fillText('0dB', 20 + barW, scaleY);
+    ctx.textAlign = 'left';
   }
 
+  // MODE 3: FADER_BANK — 4 vertical fader cards (72px wide, 78px pitch = UI_FADER_CARD_W)
+  private renderFaderBank(ctx: CanvasRenderingContext2D, snap: VirtualDeckSnapshot): void {
+    const items = this.getFlattenedItems(snap);
+    const cols = 4;
+    const cardY = UI_BODY_Y + 4; // 28
+    const cardH = UI_BODY_H - 8; // 184
+    const maxOffset = Math.max(0, items.length - cols);
+    const scrollLeft = Math.max(0, Math.min(maxOffset, snap.selectedIndex - 1));
+
+    for (let c = 0; c < cols; c++) {
+      const idx = scrollLeft + c;
+      if (idx >= items.length) break;
+
+      const entry = items[idx];
+      const isDev = entry.kind === 'device';
+      const selected = idx === snap.selectedIndex;
+      const cx = UI_FADER_X0 + c * UI_FADER_PITCH;
+
+      drawRoundRect(ctx, cx, cardY, UI_FADER_CARD_W, cardH, 4);
+      ctx.fillStyle = selected ? COL.cardSel : COL.card;
+      ctx.fill();
+      ctx.strokeStyle = selected ? COL.cyan : COL.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Top value / mute lamp
+      if (entry.item.muted) {
+        ctx.fillStyle = COL.redDark;
+        ctx.fillRect(cx + 10, cardY + 5, 52, 13);
+        ctx.fillStyle = COL.red;
+        ctx.font = 'bold 9.5px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('MUTE', cx + UI_FADER_CARD_W / 2, cardY + 12);
+        ctx.textAlign = 'left';
+      } else {
+        this.drawPercent(
+          ctx,
+          cx + UI_FADER_CARD_W / 2,
+          cardY + 12,
+          entry.item.volume,
+          COL.text,
+          'bold 9.5px monospace',
+          'center',
+        );
+      }
+
+      // Vertical fader track (left: cx+14, w=20) + vertical VU meter (right: cx+44, w=14)
+      const trkY = cardY + 24;
+      const trkH = cardH - 60; // 124
+      const volFrac = Math.min(1, entry.item.volume / snap.maxVolume);
+      const fillH = Math.round(trkH * volFrac);
+      const fillCol = entry.item.muted ? COL.red : isDev ? COL.cyan : COL.indigo;
+
+      ctx.fillStyle = COL.track;
+      ctx.fillRect(cx + 14, trkY, 20, trkH);
+      if (fillH > 0) {
+        ctx.fillStyle = fillCol;
+        ctx.fillRect(cx + 14, trkY + trkH - fillH, 20, fillH);
+      }
+
+      // Fader cap thumb (26x6 white)
+      const thumbY = Math.max(trkY, Math.min(trkY + trkH - 6, trkY + trkH - fillH - 3));
+      ctx.fillStyle = COL.white;
+      ctx.fillRect(cx + 11, thumbY, 26, 6);
+
+      // Vertical peak meter
+      ctx.fillStyle = COL.track;
+      ctx.fillRect(cx + 44, trkY, 14, trkH);
+      if (!entry.item.muted && entry.item.peak > 0.01) {
+        const vuH = Math.round(trkH * Math.min(1, entry.item.peak));
+        ctx.fillStyle = vuSegmentColor(entry.item.peak);
+        ctx.fillRect(cx + 44, trkY + trkH - vuH, 14, vuH);
+      }
+      if (!entry.item.muted && entry.item.peakHold > 0.02) {
+        const holdY = trkY + trkH - Math.round(trkH * Math.min(1, entry.item.peakHold));
+        ctx.fillStyle = COL.white;
+        ctx.fillRect(cx + 44, holdY, 14, 2);
+      }
+
+      // Bottom tag (DEV / APP) + short name
+      const cardBottom = cardY + cardH;
+      ctx.fillStyle = isDev ? COL.cyan : COL.indigo;
+      ctx.font = 'bold 9px monospace';
+      ctx.fillText(isDev ? 'DEV' : 'APP', cx + 6, cardBottom - 24);
+
+      ctx.fillStyle = COL.text;
+      ctx.font = '9.5px monospace';
+      ctx.fillText(truncateText(entry.item.name, 10), cx + 6, cardBottom - 11);
+    }
+  }
+
+  // MODE 4: SETTINGS — 4 crisp setting cards (38px tall, 44px pitch)
   private renderSettings(ctx: CanvasRenderingContext2D, snap: VirtualDeckSnapshot): void {
-    const rows: { label: string; value: string; barFrac?: number }[] = [
+    const rows = [
       {
         label: 'Peak Rate',
-        value:
-          snap.peakRateMs === 0
-            ? 'OFF'
-            : `${snap.peakRateMs}ms (${Math.round(1000 / snap.peakRateMs)}Hz)`,
+        value: snap.peakRateMs === 0 ? '<  OFF  >' : `< ${String(snap.peakRateMs).padStart(3, ' ')} ms >`,
+        color: COL.cyan,
       },
       {
         label: 'Volume Step',
-        value: `${snap.volumeStepPct}% / detent`,
+        value: `<  ${snap.volumeStepPct}%  >`,
+        color: COL.cyan,
       },
       {
         label: 'Backlight',
-        value: `${snap.backlightPct}%`,
+        value: `${String(snap.backlightPct).padStart(3, ' ')}%`,
         barFrac: snap.backlightPct / 100,
+        color: COL.amber,
       },
       {
         label: 'Resync Now',
-        value: '[K2 -> SNAPSHOT]',
+        value: '[PUSH K2 SYNC]',
+        color: COL.green,
       },
     ];
 
-    for (let i = 0; i < rows.length; i++) {
-      const y = 36 + i * 42;
-      const active = i === snap.settingsIndex;
-      const row = rows[i];
+    rows.forEach((row, i) => {
+      const ry = UI_BODY_Y + 8 + i * 44;
+      const selected = i === snap.settingsIndex;
 
-      ctx.fillStyle = active ? '#132238' : '#0b121e';
-      ctx.fillRect(10, y, TFT_WIDTH - 20, 34);
-      if (active) {
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(10, y, 4, 34);
-      }
+      drawRoundRect(ctx, 12, ry, TFT_WIDTH - 24, 38, 4);
+      ctx.fillStyle = selected ? COL.cardSel : COL.card;
+      ctx.fill();
+      ctx.strokeStyle = selected ? COL.cyan : COL.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
 
-      ctx.fillStyle = active ? '#f8fafc' : '#cbd5e1';
-      ctx.font = 'bold 12px monospace';
-      ctx.fillText(row.label, 22, y + 17);
-
-      ctx.fillStyle = active ? '#38bdf8' : '#94a3b8';
-      ctx.font = 'bold 11px monospace';
-      ctx.textAlign = 'right';
-      ctx.fillText(row.value, TFT_WIDTH - 18, y + 17);
-      ctx.textAlign = 'left';
+      ctx.fillStyle = selected ? COL.white : COL.text;
+      ctx.font = selected ? 'bold 11px monospace' : '11px monospace';
+      ctx.fillText(row.label, 22, ry + 19);
 
       if (row.barFrac !== undefined) {
-        ctx.fillStyle = '#1e293b';
-        ctx.fillRect(140, y + 26, 120, 4);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(140, y + 26, Math.round(120 * row.barFrac), 4);
+        const bx = TFT_WIDTH - 154;
+        ctx.fillStyle = COL.track;
+        ctx.fillRect(bx, ry + 14, 64, 10);
+        ctx.fillStyle = COL.amber;
+        ctx.fillRect(bx, ry + 14, Math.round(64 * row.barFrac), 10);
       }
-    }
 
-    ctx.fillStyle = '#64748b';
-    ctx.font = '10px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('K1: Move  •  K2: Change  •  Hold K1: Sleep', TFT_WIDTH / 2, 224);
-    ctx.textAlign = 'left';
+      ctx.fillStyle = row.color;
+      ctx.font = 'bold 10.5px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(row.value, TFT_WIDTH - 20, ry + 19);
+      ctx.textAlign = 'left';
+    });
   }
 
+  // MODE 5: DIAGNOSTICS — Exact 5 pages from client_ui.c (1/5 LINK, 2/5 SYSTEM, 3/5 BOOT, 4/5 CPU, 5/5 PERF)
   private renderDiagnostics(
     ctx: CanvasRenderingContext2D,
     snap: VirtualDeckSnapshot,
     timeSec: number,
   ): void {
-    const titles = [
-      '1/5 TASKS & CPU',
-      '2/5 STACK HWM',
-      '3/5 DMA STRIP DIFF',
-      '4/5 COBS LINK',
-      '5/5 SLEEP & BOOT',
-    ];
-    const page = snap.diagnosticsPage % 5;
+    const cardY = UI_BODY_Y + 4; // 28
+    const cardH = UI_BODY_H - 10; // 182
 
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = 'bold 12px monospace';
-    ctx.fillText(titles[page], 12, 40);
+    drawRoundRect(ctx, 10, cardY, TFT_WIDTH - 20, cardH, 4);
+    ctx.fillStyle = COL.card;
+    ctx.fill();
+    ctx.strokeStyle = COL.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(12, 50, TFT_WIDTH - 24, 1);
+    const page = ((snap.diagnosticsPage % 5) + 5) % 5;
+
+    const drawRow = (row: number, key: string, val: string, valCol: string): void => {
+      const y = UI_BODY_Y + 16 + row * 21;
+      ctx.fillStyle = COL.textDim;
+      ctx.font = '9.5px monospace';
+      ctx.fillText(key, 20, y);
+      ctx.fillStyle = valCol;
+      ctx.font = 'bold 9.5px monospace';
+      ctx.fillText(val, 148, y);
+    };
 
     if (page === 0) {
-      const tasks = [
-        { name: 'ProtocolTask', pct: 4.2, color: '#38bdf8' },
-        { name: 'InputTask', pct: 1.1, color: '#22c55e' },
-        { name: 'DisplayTask', pct: 11.4, color: '#f59e0b' },
-        { name: 'HealthTask', pct: 0.6, color: '#a855f7' },
-        { name: 'IDLE', pct: 82.7, color: '#64748b' },
-      ];
-      tasks.forEach((t, idx) => {
-        const y = 68 + idx * 30;
-        ctx.fillStyle = '#e2e8f0';
-        ctx.font = '11px monospace';
-        ctx.fillText(t.name, 14, y);
-        ctx.fillStyle = '#1e293b';
-        ctx.fillRect(128, y - 5, 120, 10);
-        ctx.fillStyle = t.color;
-        ctx.fillRect(128, y - 5, Math.round(120 * (t.pct / 100)), 10);
-        ctx.fillStyle = '#94a3b8';
-        ctx.textAlign = 'right';
-        ctx.fillText(`${t.pct.toFixed(1)}%`, TFT_WIDTH - 14, y);
-        ctx.textAlign = 'left';
-      });
-    } else if (page === 1) {
-      const lines = [
-        ['ProtocolTask HWM', '412 words free'],
-        ['InputTask HWM', '296 words free'],
-        ['DisplayTask HWM', '540 words free'],
-        ['HealthTask HWM', '224 words free'],
-        ['Heap Min Ever', '18,432 bytes'],
-      ];
-      lines.forEach(([k, v], idx) => {
-        const y = 70 + idx * 29;
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '11px monospace';
-        ctx.fillText(k, 14, y);
-        ctx.fillStyle = '#22c55e';
-        ctx.font = 'bold 11px monospace';
-        ctx.textAlign = 'right';
-        ctx.fillText(v, TFT_WIDTH - 14, y);
-        ctx.textAlign = 'left';
-      });
-    } else if (page === 2) {
-      const lines = [
-        ['Strip Geometry', '10 x 24px RGB565'],
-        ['Full vs Diff SPI', '73ms -> 14ms'],
-        ['DMA Savings', `${snap.stripDiffSavingsPct.toFixed(1)}% skipped`],
-      ];
-      lines.forEach(([k, v], idx) => {
-        const y = 68 + idx * 26;
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '11px monospace';
-        ctx.fillText(k, 14, y);
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = 'bold 11px monospace';
-        ctx.textAlign = 'right';
-        ctx.fillText(v, TFT_WIDTH - 14, y);
-        ctx.textAlign = 'left';
-      });
-
-      // Live 10-strip dirty bitmap preview
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '10px monospace';
-      ctx.fillText('Active Dirty Strips (S0..S9):', 14, 152);
-      const activeIdx = Math.floor(timeSec * 5) % 10;
-      for (let s = 0; s < 10; s++) {
-        const sx = 14 + s * 29;
-        const dirty = s === activeIdx || s === (activeIdx + 3) % 10;
-        ctx.fillStyle = dirty ? '#06b6d4' : '#1e293b';
-        ctx.fillRect(sx, 166, 24, 34);
-        ctx.fillStyle = dirty ? '#04121d' : '#64748b';
-        ctx.font = 'bold 9px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(`S${s}`, sx + 12, 183);
-      }
-      ctx.textAlign = 'left';
-    } else if (page === 3) {
+      // 1/5 LINK
       const lastSeq = snap.recentPackets[snap.recentPackets.length - 1]?.seq ?? 0;
-      const lines = [
-        ['Link State', snap.linkState],
-        ['Host Platform', `${snap.hostPlatform} (${Math.round(snap.maxVolume * 100)}%)`],
-        ['COBS + CRC16', `seq=${lastSeq} • 0 err`],
-        ['Peak Stream', snap.peakRateMs === 0 ? 'OFF' : `${snap.peakRateMs}ms`],
-        ['Web E2EE Clients', `${snap.webClientsConnected} connected`],
-      ];
-      lines.forEach(([k, v], idx) => {
-        const y = 70 + idx * 29;
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '11px monospace';
-        ctx.fillText(k, 14, y);
-        ctx.fillStyle = '#e2e8f0';
-        ctx.font = 'bold 11px monospace';
-        ctx.textAlign = 'right';
-        ctx.fillText(v, TFT_WIDTH - 14, y);
-        ctx.textAlign = 'left';
-      });
-    } else {
-      const lines = [
-        ['Boot State', snap.bootloaderState],
-        ['Board Target', BOARD_SHORT_TAGS[snap.activeBoard]],
-        ['Backlight PWM', `${snap.backlightPct}%`],
-        ['Sleep Trigger', 'Long K1 (700ms)'],
-        ['Signature', 'Ed25519 Verified'],
-      ];
-      lines.forEach(([k, v], idx) => {
-        const y = 70 + idx * 29;
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '11px monospace';
-        ctx.fillText(k, 14, y);
-        ctx.fillStyle = '#a855f7';
-        ctx.font = 'bold 11px monospace';
-        ctx.textAlign = 'right';
-        ctx.fillText(v, TFT_WIDTH - 14, y);
-        ctx.textAlign = 'left';
-      });
-    }
+      const linkCol = snap.linkState === 'READY' ? COL.green : COL.amber;
+      drawRow(0, 'LINK STATE', snap.linkState === 'READY' ? 'SYNCED' : snap.linkState, linkCol);
+      drawRow(1, 'SESSION EPOCH', '#1', COL.text);
+      drawRow(2, 'PEAK PERIOD', snap.peakRateMs === 0 ? 'OFF' : `${snap.peakRateMs} ms`, COL.cyan);
+      drawRow(3, 'PING RTT', '2 ms', COL.green);
+      drawRow(4, 'RX / TX FRAMES', `${lastSeq + 42} / ${lastSeq + 19}`, COL.text);
+      drawRow(5, 'WIRE ERRORS', '0 (CRC:0)', COL.green);
+      drawRow(6, 'ACKS / NACKS', `${lastSeq + 12} / 0`, COL.text);
+      drawRow(7, 'RECONNECTS', '0   [1/5 LINK]', COL.textDim);
+    } else if (page === 1) {
+      // 2/5 SYSTEM
+      drawRow(0, 'RTOS FREE HEAP', '22480 B', COL.green);
+      drawRow(1, 'MIN FREE HEAP', '18432 B', COL.cyan);
+      drawRow(2, 'PROTO STACK HWM', '412 words', COL.text);
+      drawRow(3, 'INPUT STACK HWM', '296 words', COL.text);
+      drawRow(4, 'DISP STACK HWM', '540 words', COL.text);
+      drawRow(5, 'AUDIO ITEMS', `${snap.devices.length} dev / ${snap.sessions.length} sess`, COL.text);
+      drawRow(6, 'SNAPSHOTS', '1', COL.text);
+      drawRow(7, 'BOARD', `${BOARD_SHORT_TAGS[snap.activeBoard]}  [2/5 SYSTEM]`, COL.textDim);
+    } else if (page === 2) {
+      // 3/5 BOOT
+      drawRow(0, 'BOOTLOADER', 'v2.0.0 (EMBR)', COL.green);
+      drawRow(
+        1,
+        'IMAGE',
+        snap.bootloaderState === 'APP_CONFIRMED' ? 'confirmed' : 'on trial',
+        snap.bootloaderState === 'APP_CONFIRMED' ? COL.text : COL.amber,
+      );
+      drawRow(2, 'SIGNATURE', 'Ed25519 OK', COL.cyan);
+      drawRow(3, 'LAST RESET', 'power-on', COL.text);
+      drawRow(4, 'HEALTH STACK HWM', '224 words', COL.text);
+      drawRow(5, 'SLOT POLICY', '10s trial rollback', COL.text);
+      drawRow(6, 'BOARD TARGET', BOARD_SHORT_TAGS[snap.activeBoard], COL.text);
+      drawRow(7, 'DIAG PAGE', '[3/5 BOOT]', COL.textDim);
+    } else if (page === 3) {
+      // 4/5 CPU (exact column layout from s_drawDiagPageCpu)
+      const top = UI_BODY_Y + 16;
+      const rowH = 21;
+      ctx.fillStyle = COL.textDim;
+      ctx.font = '9px monospace';
+      ctx.fillText('CPU %', 18, top);
+      ctx.fillText(' 4 s', 84, top);
+      ctx.fillText('1 min', 122, top);
+      ctx.fillText('STACK B', 256, top);
 
-    ctx.fillStyle = '#64748b';
-    ctx.font = '9px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('Turn K1 to flip diagnostics pages (1-5)', TFT_WIDTH / 2, 224);
-    ctx.textAlign = 'left';
+      const jitter = Math.sin(timeSec * 2.1) * 0.4;
+      const rows = [
+        { name: 'Display', s: 11.4 + jitter, l: 11.2, stack: '2160' },
+        { name: 'Protocol', s: 4.2 - jitter * 0.3, l: 4.0, stack: '1648' },
+        { name: 'Input', s: 1.1, l: 1.1, stack: '1184' },
+        { name: 'Health', s: 0.6, l: 0.6, stack: '896' },
+        { name: 'Tmr Svc', s: 0.3, l: 0.3, stack: '640' },
+      ];
+
+      rows.forEach((r, i) => {
+        const y = top + rowH * (i + 1);
+        ctx.fillStyle = COL.text;
+        ctx.font = '9px monospace';
+        ctx.fillText(r.name, 18, y);
+
+        ctx.fillStyle = COL.cyan;
+        ctx.fillText(r.s.toFixed(1).padStart(4, ' '), 84, y);
+        ctx.fillStyle = COL.text;
+        ctx.fillText(r.l.toFixed(1).padStart(4, ' '), 122, y);
+
+        // Bar (short) + white tick (long)
+        const bx = 160;
+        const bw = 88;
+        ctx.fillStyle = COL.border;
+        ctx.fillRect(bx, y - 3, bw, 7);
+        ctx.fillStyle = COL.cyan;
+        ctx.fillRect(bx, y - 3, Math.round((bw * r.s) / 100), 7);
+        ctx.fillStyle = COL.white;
+        ctx.fillRect(bx + Math.round(((bw - 1) * r.l) / 100), y - 3, 1, 7);
+
+        ctx.fillStyle = COL.textDim;
+        ctx.textAlign = 'right';
+        ctx.fillText(r.stack, 300, y);
+        ctx.textAlign = 'left';
+      });
+
+      // Summary CPU LOAD row at bottom
+      const sumY = top + rowH * 7;
+      const sumS = 17.6 + jitter * 0.7;
+      const sumL = 17.2;
+      ctx.fillStyle = COL.text;
+      ctx.font = 'bold 9px monospace';
+      ctx.fillText('CPU LOAD', 18, sumY);
+      ctx.fillStyle = COL.green;
+      ctx.fillText(sumS.toFixed(1).padStart(4, ' '), 84, sumY);
+      ctx.fillStyle = COL.text;
+      ctx.fillText(sumL.toFixed(1).padStart(4, ' '), 122, sumY);
+
+      ctx.fillStyle = COL.border;
+      ctx.fillRect(160, sumY - 3, 88, 7);
+      ctx.fillStyle = COL.green;
+      ctx.fillRect(160, sumY - 3, Math.round((88 * sumS) / 100), 7);
+      ctx.fillStyle = COL.textDim;
+      ctx.textAlign = 'right';
+      ctx.fillText('[4/5 CPU]', 302, sumY);
+      ctx.textAlign = 'left';
+    } else {
+      // 5/5 PERF (exact rows from s_drawDiagPagePerf)
+      drawRow(0, 'KNOB TO SCREEN', '14 ms (max 19)', COL.green);
+      drawRow(1, 'SLOWEST KNOB', '22 ms since start', COL.text);
+      drawRow(2, 'MIXER FRAME', '14 ms (max 18)', COL.cyan);
+      drawRow(3, 'MIXER FRAMES / s', '19.8, last 10 s', COL.cyan);
+      drawRow(4, 'CPU IDLE', '82.4%, 1 min 82.8%', COL.text);
+      drawRow(5, 'CORE ASLEEP', `${snap.stripDiffSavingsPct.toFixed(1)}% (WFI)`, COL.text);
+      drawRow(6, 'WAKE-UPS / s', '118', COL.text);
+      drawRow(7, 'TIME PER SLEEP', '6940 us [5/5 PERF]', COL.textDim);
+    }
   }
 
   private renderStripDiffOverlay(ctx: CanvasRenderingContext2D, timeSec: number): void {

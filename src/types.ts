@@ -1,5 +1,31 @@
 export type WorldMode = 'studio' | 'harness' | 'foundry';
 
+export type ChapterId = 1 | 2 | 3 | 4;
+
+export interface ComposableModuleSpec {
+  id: string;
+  cmakeTarget: string;
+  displayName: string;
+  repo: RepoId;
+  tier: 0 | 1 | 2 | 3 | 4; // 4 = top UI, 0 = bottom HAL/codec foundation
+  tierLabel: string;
+  language: string;
+  color: string;
+  summary: string;
+  publicContract: string[];
+  privateHidden: string[];
+  dependsOn: string[];
+  testDoubles: string[];
+  unitSuites: string[];
+  fuzzTargets: string[];
+  sampleAssertions: {
+    suite: string;
+    caseName: string;
+    detail: string;
+  }[];
+  sourcePath: string;
+}
+
 export type RepoId = 'vmx-deck' | 'vmx' | 'embr' | 'third-party';
 
 export type BoardId =

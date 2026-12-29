@@ -1,6 +1,7 @@
 import type {
   BoardId,
   BoardSpec,
+  ChapterId,
   ExhibitNode,
   LearningTrack,
   VirtualDeckSnapshot,
@@ -9,6 +10,8 @@ import type {
 } from '../types.ts';
 
 export interface HudCallbacks {
+  onChapterChange: (chapter: ChapterId) => void;
+  onTogglePhonePairing?: () => void;
   onModeChange: (mode: WorldMode) => void;
   onToggleAudio: () => void;
   onOpenLibrary: () => void;
@@ -50,6 +53,18 @@ function shortZoneLabel(exhibit: ExhibitNode): string {
   return exhibit.title.length > 16 ? `${exhibit.title.slice(0, 15)}…` : exhibit.title;
 }
 
+interface ChapterStepMeta {
+  id: ChapterId;
+  shortLabel: string;
+}
+
+const CHAPTER_STEPS: readonly ChapterStepMeta[] = [
+  { id: 1, shortLabel: 'The Desk' },
+  { id: 2, shortLabel: 'Inside the Wire' },
+  { id: 3, shortLabel: 'Modules & Tests' },
+  { id: 4, shortLabel: 'Full Lab & Library' },
+];
+
 export class HudController {
   private readonly container: HTMLElement;
   private readonly exhibits: ExhibitNode[];
@@ -59,6 +74,9 @@ export class HudController {
   private readonly callbacks: HudCallbacks;
 
   // Cached dynamic DOM references for zero-thrash 60fps updates
+  private chapterButtons: HTMLButtonElement[] = [];
+  private chapterProgressFill!: HTMLDivElement;
+  private ch4ControlsWrap!: HTMLDivElement;
   private modeButtons: HTMLButtonElement[] = [];
   private audioBtn!: HTMLButtonElement;
   private audioLabel!: HTMLSpanElement;
@@ -69,7 +87,17 @@ export class HudController {
   private tourTitle!: HTMLSpanElement;
   private tourNarration!: HTMLDivElement;
 
+  private chapterGuideCard!: HTMLElement;
+  private chapterGuideToggle!: HTMLButtonElement;
+  private chapterGuideEyebrow!: HTMLSpanElement;
+  private chapterGuideTitle!: HTMLHeadingElement;
+  private chapterGuideBody!: HTMLDivElement;
+  private chapterGuideHint!: HTMLDivElement;
+
+  private zoneDockWrap!: HTMLDivElement;
+
   private deckWidget!: HTMLDivElement;
+  private deckTitleEl!: HTMLSpanElement;
   private deckCollapseBtn!: HTMLButtonElement;
   private linkBadge!: HTMLSpanElement;
   private boardSelect!: HTMLSelectElement;
@@ -89,8 +117,11 @@ export class HudController {
 
   private lastPacketSig = '';
   private lastMode: WorldMode | null = null;
+  private lastChapter: ChapterId | null = null;
   private lastBoard: BoardId | null = null;
   private lastPlatform: 'macOS' | 'Windows' | 'Linux' | null = null;
+  private lastAudioRunning: boolean | null = null;
+  private guideCollapsed = false;
   private toastTimer: number | null = null;
 
   constructor(
@@ -112,6 +143,14 @@ export class HudController {
   }
 
   private renderShell(): void {
+    const chapterStepsHtml = CHAPTER_STEPS.map(
+      (step) => `
+        <button class="hud-chapter-step ${step.id === 1 ? 'active' : ''}" data-chapter="${step.id}">
+          <span class="hud-chapter-num">${step.id}</span>
+          <span class="hud-chapter-label">${escapeHtml(step.shortLabel)}</span>
+        </button>`,
+    ).join('');
+
     const trackOptions = this.tracks
       .map(
         (t) =>
@@ -142,26 +181,36 @@ export class HudController {
           <div class="hud-brand-mark">VMX</div>
           <div class="hud-brand-text">
             <span class="hud-brand-title">VMX DECK EXPLORER</span>
-            <span class="hud-brand-sub">vmx-deck 0.8 · vmx 0.6 · embr 4.1</span>
+            <span class="hud-brand-sub">4-Chapter Architecture Walkthrough</span>
           </div>
         </div>
 
-        <nav class="hud-mode-group" aria-label="Environment Modes">
-          <button class="hud-mode-btn active" data-mode="studio"><span class="kbd-chip">1</span> Studio Desk</button>
-          <button class="hud-mode-btn" data-mode="harness"><span class="kbd-chip">2</span> Renode &amp; Harness Lab</button>
-          <button class="hud-mode-btn" data-mode="foundry"><span class="kbd-chip">3</span> Build Foundry</button>
+        <nav class="hud-chapter-stepper" aria-label="Learning Chapters">
+          <div class="hud-chapter-track" aria-hidden="true">
+            <div class="hud-chapter-progress" data-ref="chapter-progress"></div>
+          </div>
+          <div class="hud-chapter-steps">
+            ${chapterStepsHtml}
+          </div>
         </nav>
 
         <div class="hud-actions">
-          <button class="hud-btn hud-btn-audio" data-action="toggle-audio" title="Toggle live 5-app Web Audio synthesizer">
-            <span class="hud-audio-dot"></span>
-            <span data-ref="audio-label">Start Audio</span>
-          </button>
+          <div class="hud-ch4-controls" data-ref="ch4-controls">
+            <div class="hud-mode-group compact" role="group" aria-label="Lab Modes">
+              <button class="hud-mode-btn active" data-mode="studio" title="Studio Desk Mode (1)">Studio</button>
+              <button class="hud-mode-btn" data-mode="harness" title="Renode &amp; Automation Harness Lab (2)">Renode Lab</button>
+              <button class="hud-mode-btn" data-mode="foundry" title="CMake Build Foundry (3)">Build Foundry</button>
+            </div>
+            <select class="hud-tour-select" data-ref="tour-select" aria-label="Guided Learning Tour">
+              <option value="">Guided Tours…</option>
+              ${trackOptions}
+            </select>
+          </div>
 
-          <select class="hud-tour-select" data-ref="tour-select" aria-label="Guided Learning Tour">
-            <option value="">Guided Tours…</option>
-            ${trackOptions}
-          </select>
+          <button class="hud-btn hud-btn-audio" data-action="toggle-audio" title="Toggle live 5-app Web Audio synthesizer (M)">
+            <span class="hud-audio-dot"></span>
+            <span data-ref="audio-label">Live Audio</span>
+          </button>
 
           <button class="hud-btn hud-btn-library" data-action="open-library" title="Open Grand Library &amp; Librarian Aria (L)">
             <span>Library</span>
@@ -186,23 +235,42 @@ export class HudController {
       </div>
 
       <div class="hud-bottom-left">
-        <div class="hud-zone-dock" aria-label="Fast Travel Exhibits">
-          ${zonePills}
+        <section class="hud-chapter-guide visible" data-ref="chapter-guide" aria-label="Chapter Guide">
+          <div class="hud-guide-header">
+            <div class="hud-guide-title-block">
+              <span class="hud-guide-eyebrow" data-ref="guide-eyebrow">CHAPTER 1 OF 4</span>
+              <h2 class="hud-guide-title" data-ref="guide-title">The Desk — What You Actually Use</h2>
+            </div>
+            <button class="hud-guide-toggle" data-action="toggle-guide" title="Hide / Show Chapter Guide" aria-label="Toggle chapter guide">▾</button>
+          </div>
+          <div class="hud-guide-body" data-ref="guide-body"></div>
+        </section>
+
+        <div class="hud-controls-hint hud-guide-hint" data-ref="guide-hint">
+          <span>Drag to look</span>
+          <span>Scroll to zoom</span>
+          <span>Click any object to inspect</span>
         </div>
-        <div class="hud-controls-hint">
-          <span><span class="kbd-chip">WASD</span> Move</span>
-          <span><span class="kbd-chip">Q</span>/<span class="kbd-chip">E</span> Fly</span>
-          <span>Drag Look</span>
-          <span>Click Inspect</span>
-          <span><span class="kbd-chip">L</span> Library</span>
-          <span><span class="kbd-chip">1</span><span class="kbd-chip">2</span><span class="kbd-chip">3</span> Modes</span>
+
+        <div class="hud-ch4-dock" data-ref="ch4-dock">
+          <div class="hud-zone-dock" aria-label="Fast Travel Exhibits">
+            ${zonePills}
+          </div>
+          <div class="hud-controls-hint">
+            <span><span class="kbd-chip">WASD</span> Move</span>
+            <span><span class="kbd-chip">Q</span>/<span class="kbd-chip">E</span> Fly</span>
+            <span>Drag Look</span>
+            <span>Click Inspect</span>
+            <span><span class="kbd-chip">L</span> Library</span>
+            <span><span class="kbd-chip">1</span><span class="kbd-chip">2</span><span class="kbd-chip">3</span> Modes</span>
+          </div>
         </div>
       </div>
 
-      <aside class="hud-deck-widget" data-ref="deck-widget" aria-label="Live VMX Deck Control Widget">
+      <aside class="hud-deck-widget chapter-1" data-ref="deck-widget" aria-label="Hardware Deck Controls">
         <div class="hud-deck-header">
           <div class="hud-deck-title-wrap">
-            <span class="hud-deck-title">LIVE VMX DECK</span>
+            <span class="hud-deck-title" data-ref="deck-title">HARDWARE DECK</span>
             <span class="hud-link-badge hud-link-READY" data-ref="link-badge">READY</span>
           </div>
           <button class="hud-deck-collapse" data-action="toggle-deck-collapse" title="Collapse / Expand">−</button>
@@ -257,7 +325,7 @@ export class HudController {
 
           <div class="hud-packet-box">
             <div class="hud-packet-header">
-              <span>COBS WIRE STREAM</span>
+              <span>COBS / X25519 WIRE STREAM</span>
               <span>CRC16 · 0x00 DELIM</span>
             </div>
             <div class="hud-packet-list" data-ref="packet-list"></div>
@@ -271,7 +339,16 @@ export class HudController {
     `;
 
     // Cache refs
-    this.modeButtons = Array.from(this.container.querySelectorAll<HTMLButtonElement>('.hud-mode-btn'));
+    this.chapterButtons = Array.from(
+      this.container.querySelectorAll<HTMLButtonElement>('.hud-chapter-step'),
+    );
+    this.chapterProgressFill = this.container.querySelector<HTMLDivElement>(
+      '[data-ref="chapter-progress"]',
+    )!;
+    this.ch4ControlsWrap = this.container.querySelector<HTMLDivElement>('[data-ref="ch4-controls"]')!;
+    this.modeButtons = Array.from(
+      this.container.querySelectorAll<HTMLButtonElement>('.hud-mode-btn'),
+    );
     this.audioBtn = this.container.querySelector<HTMLButtonElement>('[data-action="toggle-audio"]')!;
     this.audioLabel = this.container.querySelector<HTMLSpanElement>('[data-ref="audio-label"]')!;
     this.tourSelect = this.container.querySelector<HTMLSelectElement>('[data-ref="tour-select"]')!;
@@ -279,13 +356,34 @@ export class HudController {
     this.tourBanner = this.container.querySelector<HTMLDivElement>('[data-ref="tour-banner"]')!;
     this.tourPill = this.container.querySelector<HTMLSpanElement>('[data-ref="tour-pill"]')!;
     this.tourTitle = this.container.querySelector<HTMLSpanElement>('[data-ref="tour-title"]')!;
-    this.tourNarration = this.container.querySelector<HTMLDivElement>('[data-ref="tour-narration"]')!;
+    this.tourNarration = this.container.querySelector<HTMLDivElement>(
+      '[data-ref="tour-narration"]',
+    )!;
+
+    this.chapterGuideCard = this.container.querySelector<HTMLElement>('[data-ref="chapter-guide"]')!;
+    this.chapterGuideToggle = this.container.querySelector<HTMLButtonElement>(
+      '[data-action="toggle-guide"]',
+    )!;
+    this.chapterGuideEyebrow = this.container.querySelector<HTMLSpanElement>(
+      '[data-ref="guide-eyebrow"]',
+    )!;
+    this.chapterGuideTitle = this.container.querySelector<HTMLHeadingElement>(
+      '[data-ref="guide-title"]',
+    )!;
+    this.chapterGuideBody = this.container.querySelector<HTMLDivElement>('[data-ref="guide-body"]')!;
+    this.chapterGuideHint = this.container.querySelector<HTMLDivElement>('[data-ref="guide-hint"]')!;
+    this.zoneDockWrap = this.container.querySelector<HTMLDivElement>('[data-ref="ch4-dock"]')!;
 
     this.deckWidget = this.container.querySelector<HTMLDivElement>('[data-ref="deck-widget"]')!;
-    this.deckCollapseBtn = this.container.querySelector<HTMLButtonElement>('[data-action="toggle-deck-collapse"]')!;
+    this.deckTitleEl = this.container.querySelector<HTMLSpanElement>('[data-ref="deck-title"]')!;
+    this.deckCollapseBtn = this.container.querySelector<HTMLButtonElement>(
+      '[data-action="toggle-deck-collapse"]',
+    )!;
     this.linkBadge = this.container.querySelector<HTMLSpanElement>('[data-ref="link-badge"]')!;
     this.boardSelect = this.container.querySelector<HTMLSelectElement>('[data-ref="board-select"]')!;
-    this.platformButtons = Array.from(this.container.querySelectorAll<HTMLButtonElement>('.hud-platform-btn'));
+    this.platformButtons = Array.from(
+      this.container.querySelectorAll<HTMLButtonElement>('.hud-platform-btn'),
+    );
     this.tftBox = this.container.querySelector<HTMLDivElement>('[data-ref="tft-box"]')!;
     this.tftMode = this.container.querySelector<HTMLSpanElement>('[data-ref="tft-mode"]')!;
     this.tftMeta = this.container.querySelector<HTMLSpanElement>('[data-ref="tft-meta"]')!;
@@ -301,6 +399,15 @@ export class HudController {
   }
 
   private bindEvents(): void {
+    for (const btn of this.chapterButtons) {
+      btn.addEventListener('click', () => {
+        const ch = Number(btn.dataset.chapter) as ChapterId;
+        if (ch === 1 || ch === 2 || ch === 3 || ch === 4) {
+          this.callbacks.onChapterChange(ch);
+        }
+      });
+    }
+
     for (const btn of this.modeButtons) {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.mode as WorldMode | undefined;
@@ -334,6 +441,12 @@ export class HudController {
     });
     this.container.querySelector('[data-action="tour-exit"]')?.addEventListener('click', () => {
       this.callbacks.onStopTrack();
+    });
+
+    this.chapterGuideToggle.addEventListener('click', () => {
+      this.guideCollapsed = !this.guideCollapsed;
+      this.chapterGuideCard.classList.toggle('collapsed', this.guideCollapsed);
+      this.chapterGuideToggle.textContent = this.guideCollapsed ? '▸' : '▾';
     });
 
     const zoneButtons = this.container.querySelectorAll<HTMLButtonElement>('.hud-zone-pill');
@@ -377,8 +490,121 @@ export class HudController {
     }
   }
 
-  public update(snap: VirtualDeckSnapshot, mode: WorldMode): void {
-    // 1. Mode buttons
+  private renderChapterGuide(chapter: ChapterId, snap: VirtualDeckSnapshot): void {
+    const showGuide = chapter !== 4;
+    this.chapterGuideCard.classList.toggle('visible', showGuide);
+    this.chapterGuideHint.classList.toggle('visible', showGuide);
+    this.zoneDockWrap.classList.toggle('visible', chapter === 4);
+
+    if (!showGuide) return;
+
+    this.chapterGuideEyebrow.textContent = `CHAPTER ${chapter} OF 4`;
+
+    if (chapter === 1) {
+      this.chapterGuideTitle.textContent = 'The Desk — What You Actually Use';
+      this.chapterGuideBody.innerHTML = `
+        <p class="hud-guide-copy">
+          You're looking at a real VMX Deck setup: a Mac or Windows laptop playing 5 audio apps,
+          a USB-C hardware deck with dual knobs &amp; TFT screen, and a phone running the browser Web Mixer.
+        </p>
+        <div class="hud-guide-os-row" role="group" aria-label="Host Operating System">
+          <button class="hud-guide-os-btn ${snap.hostPlatform === 'macOS' ? 'active' : ''}" data-guide-platform="macOS">macOS</button>
+          <button class="hud-guide-os-btn ${snap.hostPlatform === 'Windows' ? 'active' : ''}" data-guide-platform="Windows">Windows 11</button>
+          <button class="hud-guide-os-btn ${snap.hostPlatform === 'Linux' ? 'active' : ''}" data-guide-platform="Linux">Linux 150%</button>
+        </div>
+        <div class="hud-guide-actions">
+          <button class="hud-guide-secondary-btn ${snap.audioRunning ? 'active' : ''}" data-guide-action="toggle-audio">
+            <span class="hud-audio-dot"></span>
+            <span data-ref="guide-audio-label">${snap.audioRunning ? 'Live Audio On' : 'Turn On Live Audio'}</span>
+          </button>
+          <button class="hud-guide-next-btn" data-guide-next="2">Next: Inside the Wire →</button>
+        </div>
+      `;
+    } else if (chapter === 2) {
+      this.chapterGuideTitle.textContent = 'Inside the Wire — How They Talk & Mix';
+      const pairingBtnHtml = this.callbacks.onTogglePhonePairing
+        ? `<button class="hud-guide-secondary-btn" data-guide-action="toggle-pairing">Toggle Phone Pairing</button>`
+        : '';
+      this.chapterGuideBody.innerHTML = `
+        <p class="hud-guide-copy">
+          See how turning one knob travels as a COBS+CRC-16 UQ1.15 frame over USB, mixes per-app
+          audio via CoreAudio/WASAPI/PipeWire, and syncs over X25519-encrypted WebSockets to your
+          phone's 60 KB WASM client.
+        </p>
+        <div class="hud-guide-actions">
+          ${pairingBtnHtml}
+          <button class="hud-guide-next-btn" data-guide-next="3">Next: Composable Modules &amp; Tests →</button>
+        </div>
+      `;
+    } else {
+      this.chapterGuideTitle.textContent = 'Composable Modules — Tested in Isolation';
+      this.chapterGuideBody.innerHTML = `
+        <p class="hud-guide-copy">
+          Every box above the desk is an independent CMake library with strict PUBLIC/PRIVATE walls.
+          Click any module to pull it onto the test pedestal, inspect its fake/mock seams, and run
+          its unit tests.
+        </p>
+        <div class="hud-guide-actions">
+          <button class="hud-guide-next-btn" data-guide-next="4">Next: Full Verification Lab &amp; Library →</button>
+        </div>
+      `;
+    }
+
+    // Bind dynamic guide card actions
+    for (const btn of this.chapterGuideBody.querySelectorAll<HTMLButtonElement>(
+      '[data-guide-platform]',
+    )) {
+      btn.addEventListener('click', () => {
+        const plat = btn.dataset.guidePlatform as 'macOS' | 'Windows' | 'Linux' | undefined;
+        if (plat) this.callbacks.onSelectPlatform(plat);
+      });
+    }
+
+    this.chapterGuideBody
+      .querySelector<HTMLButtonElement>('[data-guide-action="toggle-audio"]')
+      ?.addEventListener('click', () => {
+        this.callbacks.onToggleAudio();
+      });
+
+    this.chapterGuideBody
+      .querySelector<HTMLButtonElement>('[data-guide-action="toggle-pairing"]')
+      ?.addEventListener('click', () => {
+        this.callbacks.onTogglePhonePairing?.();
+      });
+
+    this.chapterGuideBody
+      .querySelector<HTMLButtonElement>('[data-guide-next]')
+      ?.addEventListener('click', (ev) => {
+        const target = ev.currentTarget as HTMLButtonElement;
+        const nextCh = Number(target.dataset.guideNext) as ChapterId;
+        if (nextCh === 1 || nextCh === 2 || nextCh === 3 || nextCh === 4) {
+          this.callbacks.onChapterChange(nextCh);
+        }
+      });
+  }
+
+  public update(snap: VirtualDeckSnapshot, mode: WorldMode, chapter: ChapterId = 1): void {
+    // 1. Progressive chapter transitions (only re-render guide when chapter changes)
+    if (this.lastChapter !== chapter) {
+      this.lastChapter = chapter;
+
+      for (const btn of this.chapterButtons) {
+        const stepNum = Number(btn.dataset.chapter) as ChapterId;
+        btn.classList.toggle('active', stepNum === chapter);
+        btn.classList.toggle('completed', stepNum < chapter);
+      }
+
+      const progressPct = ((chapter - 1) / (CHAPTER_STEPS.length - 1)) * 100;
+      this.chapterProgressFill.style.width = `${progressPct}%`;
+
+      this.ch4ControlsWrap.classList.toggle('visible', chapter === 4);
+      this.deckWidget.classList.toggle('chapter-1', chapter === 1);
+      this.deckTitleEl.textContent = chapter === 1 ? 'HARDWARE DECK' : 'LIVE VMX DECK';
+
+      this.renderChapterGuide(chapter, snap);
+    }
+
+    // 2. Mode buttons (visible in Chapter 4)
     if (this.lastMode !== mode) {
       this.lastMode = mode;
       for (const btn of this.modeButtons) {
@@ -386,15 +612,31 @@ export class HudController {
       }
     }
 
-    // 2. Audio live pulse
-    this.audioBtn.classList.toggle('active', snap.audioRunning);
-    this.audioLabel.textContent = snap.audioRunning ? 'Audio Live' : 'Start Audio';
+    // 3. Audio live pulse (topbar + Chapter 1 guide card)
+    if (this.lastAudioRunning !== snap.audioRunning) {
+      this.lastAudioRunning = snap.audioRunning;
+      this.audioBtn.classList.toggle('active', snap.audioRunning);
+      this.audioLabel.textContent = snap.audioRunning ? 'Audio Live' : 'Live Audio';
 
-    // 3. Link state badge
+      const guideAudioBtn = this.chapterGuideBody.querySelector<HTMLButtonElement>(
+        '[data-guide-action="toggle-audio"]',
+      );
+      const guideAudioLabel = this.chapterGuideBody.querySelector<HTMLSpanElement>(
+        '[data-ref="guide-audio-label"]',
+      );
+      if (guideAudioBtn) {
+        guideAudioBtn.classList.toggle('active', snap.audioRunning);
+      }
+      if (guideAudioLabel) {
+        guideAudioLabel.textContent = snap.audioRunning ? 'Live Audio On' : 'Turn On Live Audio';
+      }
+    }
+
+    // 4. Link state badge
     this.linkBadge.textContent = snap.linkState;
     this.linkBadge.className = `hud-link-badge hud-link-${snap.linkState}`;
 
-    // 4. Active board & platform selectors
+    // 5. Active board & platform selectors
     if (this.lastBoard !== snap.activeBoard) {
       this.lastBoard = snap.activeBoard;
       if (this.boardSelect.value !== snap.activeBoard) {
@@ -407,9 +649,14 @@ export class HudController {
       for (const btn of this.platformButtons) {
         btn.classList.toggle('active', btn.dataset.platform === snap.hostPlatform);
       }
+      for (const btn of this.chapterGuideBody.querySelectorAll<HTMLButtonElement>(
+        '[data-guide-platform]',
+      )) {
+        btn.classList.toggle('active', btn.dataset.guidePlatform === snap.hostPlatform);
+      }
     }
 
-    // 5. Mini TFT readout
+    // 6. Mini TFT readout
     this.tftBox.classList.toggle('sleeping', snap.displaySleeping);
     this.tftMode.textContent = snap.displaySleeping
       ? 'DISPLAY SLEEPING'
@@ -431,12 +678,14 @@ export class HudController {
       this.tftPeakHold.style.left = `${holdPct.toFixed(1)}%`;
     }
 
-    // 6. Live 3-line COBS packet ticker (only update when head packet changes)
-    const top3 = snap.recentPackets.slice(0, 3);
-    const sig = top3.map((p) => p.id).join(',');
-    if (sig !== this.lastPacketSig) {
-      this.lastPacketSig = sig;
-      this.renderPackets(top3);
+    // 7. Live 3-line COBS / X25519 packet ticker (revealed in Chapter 2+)
+    if (chapter >= 2) {
+      const top3 = snap.recentPackets.slice(0, 3);
+      const sig = top3.map((p) => p.id).join(',');
+      if (sig !== this.lastPacketSig) {
+        this.lastPacketSig = sig;
+        this.renderPackets(top3);
+      }
     }
   }
 
@@ -481,7 +730,7 @@ export class HudController {
       <div><span class="repo-badge repo-${escapeHtml(exhibit.repo)}">${escapeHtml(exhibit.repo)}</span></div>
       <div class="hud-hover-title">${escapeHtml(exhibit.title)}</div>
       <div class="hud-hover-sub">${escapeHtml(exhibit.subtitle)}</div>
-      <div class="hud-hover-cta">Click to inspect architecture</div>
+      <div class="hud-hover-cta">Click to inspect</div>
     `;
 
     const pad = 16;
