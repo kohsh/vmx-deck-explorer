@@ -67,6 +67,7 @@ export class PlayerController {
   private dragDistance = 0;
   private readonly onLockChange?: (locked: boolean) => void;
   private wheelInterceptor?: (e: WheelEvent) => boolean;
+  private pointerDownInterceptor?: (e: PointerEvent) => boolean;
 
   private flight: FlightState | null = null;
 
@@ -205,9 +206,18 @@ export class PlayerController {
     }
   }
 
+  public setPointerDownInterceptor(fn: ((e: PointerEvent) => boolean) | undefined): void {
+    this.pointerDownInterceptor = fn;
+  }
+
   private handlePointerDown(e: PointerEvent): void {
     if (this.pointerLocked) return;
     if (e.button !== 0 && e.button !== 2) return;
+    if (e.button === 0 && this.pointerDownInterceptor && this.pointerDownInterceptor(e)) {
+      this.pointerDown = false;
+      this.dragDistance = 0;
+      return;
+    }
     this.pointerDown = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
@@ -343,16 +353,17 @@ export class PlayerController {
     const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const speed = BASE_SPEED * (sprinting ? SPRINT_MULTIPLIER : 1);
 
-    this.forwardVec.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
+    // W/S moves straight along the 3D camera view direction (in and out of what you look at!)
+    this.camera.getWorldDirection(this.forwardVec).normalize();
     this.rightVec.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
 
     this.wishDir.set(0, 0, 0);
     this.wishDir.addScaledVector(this.forwardVec, forwardInput);
     this.wishDir.addScaledVector(this.rightVec, strafeInput);
+    this.wishDir.y += verticalInput * 0.85;
     if (this.wishDir.lengthSq() > 1) {
       this.wishDir.normalize();
     }
-    this.wishDir.y = verticalInput * 0.85;
     this.wishDir.multiplyScalar(speed);
 
     // Smooth wheel dolly along view ray

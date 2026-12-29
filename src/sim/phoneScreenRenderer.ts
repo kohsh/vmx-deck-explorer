@@ -20,6 +20,13 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+export function computePhoneSliderValue(u: number, maxVolume: number): number {
+  const px = clamp(u, 0, 1) * PHONE_WIDTH;
+  const sliderX0 = 26;
+  const sliderW = 256;
+  return clamp((px - sliderX0) / sliderW, 0, 1) * maxVolume;
+}
+
 export function hitTestPhoneScreen(
   u: number,
   v: number,

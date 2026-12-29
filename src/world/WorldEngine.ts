@@ -25,16 +25,17 @@ export interface WorldCallbacks {
   onSelectModule?: (moduleId: string) => void;
   onHoverExhibit?: (exhibitId: string | null) => void;
   onNearZoneChange?: (exhibitId: string | null) => void;
-  onInteractK1?: (action: 'cw' | 'ccw' | 'press') => void;
+  onInteractK1?: (action: 'cw' | 'ccw' | 'press' | 'long') => void;
   onInteractK2?: (action: 'cw' | 'ccw' | 'press') => void;
   onOpenLibrary?: () => void;
   onPointerLockChange?: (locked: boolean) => void;
   onCrosshairTargetChange?: (label: string | null) => void;
   onDirectScreenAction?: (
     screen: 'laptop' | 'phone',
-    action: 'click' | 'wheel',
+    action: 'click' | 'wheel' | 'drag',
     uv: { u: number; v: number },
-    wheelDeltaY?: number
+    wheelDeltaY?: number,
+    lockedTarget?: { kind: 'device-slider' | 'session-slider'; targetId: string }
   ) => boolean;
   onDirectHoverLabel?: (label: string | null) => void;
 }
@@ -234,9 +235,12 @@ interface RaycastHitInfo {
   wheelEncoder: 'k1' | 'k2' | null;
   interactiveScreen: 'laptop' | 'phone' | null;
   uv: { u: number; v: number } | null;
+  hitObject: THREE.Object3D | null;
 }
 
-function extractInteraction(obj: THREE.Object3D | null): Omit<RaycastHitInfo, 'uv'> {
+function extractInteraction(
+  obj: THREE.Object3D | null
+): Omit<RaycastHitInfo, 'uv' | 'hitObject'> {
   let curr: THREE.Object3D | null = obj;
   let moduleId: string | null = null;
   let exhibitId: string | null = null;
@@ -345,10 +349,22 @@ export class WorldEngine {
   private latestSnap: VirtualDeckSnapshot | null = null;
   private phoneShowingPairing = false;
   private ecosystemReveal = 0;
+  private activeScreenDrag: {
+    screen: 'laptop' | 'phone';
+    mesh: THREE.Object3D;
+    kind: 'device-slider' | 'session-slider';
+    targetId: string;
+  } | null = null;
+  private suppressNextPointerUp = false;
+  private k1HoldActive = false;
+  private k1LongFired = false;
+  private k1HoldTimer: number | null = null;
 
   private readonly onPointerDownBound: (e: PointerEvent) => void;
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
+  private readonly onWindowPointerMoveBound: (e: PointerEvent) => void;
   private readonly onPointerUpBound: (e: PointerEvent) => void;
+  private readonly onWindowPointerUpBound: () => void;
   private readonly onPointerLeaveBound: () => void;
 
   constructor(
@@ -416,6 +432,7 @@ export class WorldEngine {
       },
       (e) => this.handleWheelIntercept(e)
     );
+    this.controller.setPointerDownInterceptor((e) => this.handlePointerDownIntercept(e));
 
     // 4. High-Craft Studio Lighting Rig
     const initPal = MODE_PALETTES.studio;
@@ -567,12 +584,16 @@ export class WorldEngine {
     // 9. Pointer Interaction Listeners
     this.onPointerDownBound = (e) => this.handleLockedPointerDown(e);
     this.onPointerMoveBound = (e) => this.handlePointerMove(e);
+    this.onWindowPointerMoveBound = (e) => this.handleActiveDragMove(e);
     this.onPointerUpBound = (e) => this.handlePointerUp(e);
+    this.onWindowPointerUpBound = () => this.handleWindowPointerUp();
     this.onPointerLeaveBound = () => this.clearHover();
 
     this.canvas.addEventListener('pointerdown', this.onPointerDownBound);
     this.canvas.addEventListener('pointermove', this.onPointerMoveBound);
+    window.addEventListener('pointermove', this.onWindowPointerMoveBound);
     this.canvas.addEventListener('pointerup', this.onPointerUpBound);
+    window.addEventListener('pointerup', this.onWindowPointerUpBound);
     this.canvas.addEventListener('pointerleave', this.onPointerLeaveBound);
 
     this.resize();
@@ -611,6 +632,7 @@ export class WorldEngine {
         return {
           ...result,
           uv: hit.uv ? { u: hit.uv.x, v: hit.uv.y } : null,
+          hitObject: hit.object,
         };
       }
     }
@@ -622,6 +644,7 @@ export class WorldEngine {
       wheelEncoder: null,
       interactiveScreen: null,
       uv: null,
+      hitObject: null,
     };
   }
 
@@ -636,6 +659,7 @@ export class WorldEngine {
         wheelEncoder: null,
         interactiveScreen: null,
         uv: null,
+        hitObject: null,
       };
     }
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -685,7 +709,7 @@ export class WorldEngine {
       return 'Scroll · Turn K1 Nav · Click · Step K1';
     }
     if (hit.controlAction === 'k1-press' || hit.wheelEncoder === 'k1') {
-      return 'Scroll · Turn K1 Nav · Click · Next Screen';
+      return 'Scroll · Turn K1 · Click · Screen · Hold 0.7s · Sleep';
     }
     if (hit.controlAction === 'k2-cw' || hit.controlAction === 'k2-ccw') {
       return 'Scroll · Turn K2 Volume · Click · Step K2';
@@ -810,10 +834,136 @@ export class WorldEngine {
     return false;
   }
 
+  private startK1Hold(): void {
+    this.cancelK1Hold();
+    this.k1HoldActive = true;
+    this.k1LongFired = false;
+    this.k1HoldTimer = window.setTimeout(() => {
+      this.k1HoldTimer = null;
+      if (!this.k1HoldActive) return;
+      this.k1LongFired = true;
+      this.callbacks.onInteractK1?.('long');
+    }, 700);
+  }
+
+  private cancelK1Hold(): void {
+    if (this.k1HoldTimer !== null) {
+      window.clearTimeout(this.k1HoldTimer);
+      this.k1HoldTimer = null;
+    }
+    this.k1HoldActive = false;
+  }
+
+  private handlePointerDownIntercept(e: PointerEvent): boolean {
+    this.lastMouseClient.x = e.clientX;
+    this.lastMouseClient.y = e.clientY;
+    const hit = this.raycastClient(e.clientX, e.clientY);
+
+    // 1. Direct 3D Phone / Laptop screen slider drag, mute click, or pairing click
+    if (hit.interactiveScreen && hit.uv && hit.hitObject && this.latestSnap) {
+      const action =
+        hit.interactiveScreen === 'phone'
+          ? hitTestPhoneScreen(
+              hit.uv.u,
+              hit.uv.v,
+              this.latestSnap,
+              this.phoneShowingPairing
+            )
+          : hitTestLaptopScreen(hit.uv.u, hit.uv.v, this.latestSnap, this.mode);
+
+      if (
+        (action.kind === 'device-slider' || action.kind === 'session-slider') &&
+        action.targetId
+      ) {
+        this.activeScreenDrag = {
+          screen: hit.interactiveScreen,
+          mesh: hit.hitObject,
+          kind: action.kind,
+          targetId: action.targetId,
+        };
+        this.suppressNextPointerUp = true;
+        this.canvas.style.cursor = 'ew-resize';
+        this.callbacks.onDirectScreenAction?.(
+          hit.interactiveScreen,
+          'drag',
+          hit.uv,
+          undefined,
+          { kind: action.kind, targetId: action.targetId }
+        );
+        return true;
+      }
+
+      if (
+        action.kind === 'device-mute' ||
+        action.kind === 'session-mute' ||
+        action.kind === 'toggle-pairing'
+      ) {
+        this.suppressNextPointerUp = true;
+        this.callbacks.onDirectScreenAction?.(
+          hit.interactiveScreen,
+          'click',
+          hit.uv
+        );
+        return true;
+      }
+    }
+
+    // 2. K1 press-and-hold (700 ms = display sleep/wake, <700 ms = next screen)
+    if (hit.controlAction === 'k1-press') {
+      this.suppressNextPointerUp = true;
+      this.startK1Hold();
+      return true;
+    }
+
+    return false;
+  }
+
+  private handleActiveDragMove(e: PointerEvent): void {
+    if (!this.activeScreenDrag) return;
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    const hits = this.raycaster.intersectObject(this.activeScreenDrag.mesh, false);
+    if (hits.length > 0 && hits[0].uv) {
+      this.callbacks.onDirectScreenAction?.(
+        this.activeScreenDrag.screen,
+        'drag',
+        { u: hits[0].uv.x, v: hits[0].uv.y },
+        undefined,
+        {
+          kind: this.activeScreenDrag.kind,
+          targetId: this.activeScreenDrag.targetId,
+        }
+      );
+    }
+  }
+
+  private handleWindowPointerUp(): void {
+    if (this.activeScreenDrag) {
+      this.activeScreenDrag = null;
+      this.canvas.style.cursor = 'pointer';
+    }
+    if (this.k1HoldActive) {
+      const firedLong = this.k1LongFired;
+      this.cancelK1Hold();
+      if (!firedLong) {
+        this.callbacks.onInteractK1?.('press');
+      }
+    }
+  }
+
   private handleLockedPointerDown(e: PointerEvent): void {
     if (!this.controller.isPointerLocked()) return;
     if (e.button !== 0) return;
     const hit = this.raycastNdc(0, 0);
+    if (hit.controlAction === 'k1-press') {
+      this.startK1Hold();
+      return;
+    }
     this.dispatchHit(hit, true);
   }
 
@@ -821,6 +971,10 @@ export class WorldEngine {
     this.lastMouseClient.x = e.clientX;
     this.lastMouseClient.y = e.clientY;
 
+    if (this.activeScreenDrag) {
+      this.canvas.style.cursor = 'ew-resize';
+      return;
+    }
     if (this.controller.isPointerLocked()) return;
     if (this.controller.isPointerActive()) {
       this.canvas.style.cursor = 'grabbing';
@@ -873,6 +1027,10 @@ export class WorldEngine {
   }
 
   private handlePointerUp(e: PointerEvent): void {
+    if (this.suppressNextPointerUp) {
+      this.suppressNextPointerUp = false;
+      return;
+    }
     if (this.controller.isPointerLocked()) return;
     this.canvas.style.cursor =
       this.hoveredExhibitId || this.hoveredModuleId ? 'pointer' : 'crosshair';
@@ -1140,9 +1298,12 @@ export class WorldEngine {
   }
 
   public dispose(): void {
+    this.cancelK1Hold();
     this.canvas.removeEventListener('pointerdown', this.onPointerDownBound);
     this.canvas.removeEventListener('pointermove', this.onPointerMoveBound);
+    window.removeEventListener('pointermove', this.onWindowPointerMoveBound);
     this.canvas.removeEventListener('pointerup', this.onPointerUpBound);
+    window.removeEventListener('pointerup', this.onWindowPointerUpBound);
     this.canvas.removeEventListener('pointerleave', this.onPointerLeaveBound);
 
     this.controller.dispose();

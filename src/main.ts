@@ -19,10 +19,12 @@ import { AchievementEngine } from './sim/achievementEngine.ts';
 import { StudioAudioEngine } from './sim/audioEngine.ts';
 import { LibrarianEngine } from './sim/librarian.ts';
 import {
+  computeLaptopSliderValue,
   hitTestLaptopScreen,
   MacScreenRenderer,
 } from './sim/macScreenRenderer.ts';
 import {
+  computePhoneSliderValue,
   hitTestPhoneScreen,
   PhoneScreenRenderer,
 } from './sim/phoneScreenRenderer.ts';
@@ -476,13 +478,41 @@ function bootstrap(): void {
     }
   };
 
+  let lastDragSoundMs = 0;
+
   const handleDirectScreenAction = (
     screen: 'laptop' | 'phone',
-    action: 'click' | 'wheel',
+    action: 'click' | 'wheel' | 'drag',
     uv: { u: number; v: number },
     wheelDeltaY?: number,
+    lockedTarget?: { kind: 'device-slider' | 'session-slider'; targetId: string },
   ): boolean => {
     const snap = deck.getSnapshot();
+    const src = screen === 'phone' ? 'web' : 'mac';
+
+    if (action === 'drag' && lockedTarget) {
+      const nextVol =
+        screen === 'phone'
+          ? computePhoneSliderValue(uv.u, snap.maxVolume)
+          : computeLaptopSliderValue(uv.u, snap);
+
+      if (lockedTarget.kind === 'device-slider') {
+        deck.setDeviceVolume(lockedTarget.targetId, nextVol, src);
+      } else {
+        deck.setSessionVolume(lockedTarget.targetId, nextVol, src);
+      }
+      const nowMs = performance.now();
+      if (nowMs - lastDragSoundMs > 55) {
+        lastDragSoundMs = nowMs;
+        audio.playUiClick('encoder');
+      }
+      unlockAchievement('screen-slider-pro');
+      if (src === 'web') unlockAchievement('pocket-mixer');
+      checkLinuxBoostAchievement(nextVol);
+      recordStoryEvent('mixer-changed', src);
+      return true;
+    }
+
     const hit =
       screen === 'phone'
         ? hitTestPhoneScreen(uv.u, uv.v, snap, phoneRenderer.getShowPairing())
@@ -495,7 +525,6 @@ function bootstrap(): void {
 
     if (hit.kind === 'none') return false;
 
-    const src = screen === 'phone' ? 'web' : 'mac';
     const wheelStep = wheelDeltaY !== undefined ? (wheelDeltaY < 0 ? 0.05 : -0.05) : 0;
 
     if (hit.kind === 'toggle-pairing') {
@@ -786,9 +815,9 @@ function bootstrap(): void {
       },
       onInteractK1: (action) => handleK1(action),
       onInteractK2: (action) => handleK2(action),
-      onDirectScreenAction: (screen, action, uv, wheelDeltaY) => {
+      onDirectScreenAction: (screen, action, uv, wheelDeltaY, lockedTarget) => {
         if (story.getSnapshot().mode === 'title') return false;
-        return handleDirectScreenAction(screen, action, uv, wheelDeltaY);
+        return handleDirectScreenAction(screen, action, uv, wheelDeltaY, lockedTarget);
       },
       onDirectHoverLabel: (label) => {
         if (label && story.getSnapshot().mode !== 'title') {

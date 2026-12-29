@@ -8,6 +8,17 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+export function computeLaptopSliderValue(u: number, snap: VirtualDeckSnapshot): number {
+  const px = clamp(u, 0, 1) * MAC_WIDTH;
+  if (snap.hostPlatform === 'Windows') {
+    return clamp((px - 878) / 360, 0, 1) * snap.maxVolume;
+  }
+  if (snap.hostPlatform === 'Linux') {
+    return clamp((px - 786) / 348, 0, 1) * snap.maxVolume;
+  }
+  return clamp((px - 882) / 352, 0, 1) * snap.maxVolume;
+}
+
 export function hitTestLaptopScreen(
   u: number,
   v: number,
