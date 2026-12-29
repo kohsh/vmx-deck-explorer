@@ -61,7 +61,8 @@ export class ModuleInspector {
 
   private visible = false;
   private selectedModuleId: string | null = null;
-  private overviewCollapsed = false;
+  private overviewCollapsed =
+    typeof window !== 'undefined' && window.innerWidth <= 768;
   private readonly testLogsByModule = new Map<string, string[]>();
   private readonly passedModules = new Set<string>();
 
@@ -97,6 +98,7 @@ export class ModuleInspector {
     `;
     this.overviewEl = this.container.querySelector<HTMLElement>('[data-ref="mod-overview"]')!;
     this.detailEl = this.container.querySelector<HTMLElement>('[data-ref="mod-detail"]')!;
+    this.overviewEl.classList.toggle('collapsed', this.overviewCollapsed);
     this.renderOverview();
   }
 

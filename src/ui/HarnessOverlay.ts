@@ -100,6 +100,8 @@ export class HarnessOverlay {
 
   private selectedDepNodeId: string | null = null;
   private foundryRepoFilter: RepoId | 'all' = 'all';
+  private mobileCollapsed =
+    typeof window !== 'undefined' && window.innerWidth <= 768;
 
   constructor(
     container: HTMLElement,
@@ -126,7 +128,8 @@ export class HarnessOverlay {
       return;
     }
 
-    this.panelEl.className = `har-panel visible mode-${mode}`;
+    const collapseCls = this.mobileCollapsed ? ' mobile-collapsed' : '';
+    this.panelEl.className = `har-panel visible mode-${mode}${collapseCls}`;
     this.render();
   }
 
@@ -215,7 +218,10 @@ export class HarnessOverlay {
       <header class="har-header">
         <h2 class="har-title">
           <span>Renode &amp; Automation Harness</span>
-          <span class="repo-badge repo-embr">boot_bench</span>
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <span class="repo-badge repo-embr">boot_bench</span>
+            <button type="button" class="hud-deck-collapse har-mobile-toggle" data-har-toggle title="Collapse / Expand">${this.mobileCollapsed ? '+' : '−'}</button>
+          </span>
         </h2>
         <div class="har-sub">Execute unmodified firmware E2E suites, Ed25519 fault tests &amp; LibFuzzer loops.</div>
       </header>
@@ -234,6 +240,13 @@ export class HarnessOverlay {
 
     const term = this.panelEl.querySelector<HTMLDivElement>('[data-ref="har-terminal"]');
     if (term) term.scrollTop = term.scrollHeight;
+
+    this.panelEl.querySelector('[data-har-toggle]')?.addEventListener('click', () => {
+      this.mobileCollapsed = !this.mobileCollapsed;
+      this.panelEl.classList.toggle('mobile-collapsed', this.mobileCollapsed);
+      const btn = this.panelEl.querySelector<HTMLButtonElement>('[data-har-toggle]');
+      if (btn) btn.textContent = this.mobileCollapsed ? '+' : '−';
+    });
 
     for (const btn of this.panelEl.querySelectorAll<HTMLButtonElement>('[data-scenario-btn]')) {
       btn.addEventListener('click', () => {
@@ -349,7 +362,10 @@ export class HarnessOverlay {
       <header class="har-header">
         <h2 class="har-title">
           <span>CMake Build &amp; Dependency Foundry</span>
-          <span class="repo-badge repo-vmx-deck">3 toolchains</span>
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <span class="repo-badge repo-vmx-deck">3 toolchains</span>
+            <button type="button" class="hud-deck-collapse har-mobile-toggle" data-har-toggle title="Collapse / Expand">${this.mobileCollapsed ? '+' : '−'}</button>
+          </span>
         </h2>
         <div class="har-sub">Click any target node to illuminate its PUBLIC / PRIVATE / RUNTIME / TOOLCHAIN beams in 3D.</div>
       </header>
@@ -382,6 +398,13 @@ export class HarnessOverlay {
         <div class="dep-node-list">${nodesHtml}</div>
       </div>
     `;
+
+    this.panelEl.querySelector('[data-har-toggle]')?.addEventListener('click', () => {
+      this.mobileCollapsed = !this.mobileCollapsed;
+      this.panelEl.classList.toggle('mobile-collapsed', this.mobileCollapsed);
+      const btn = this.panelEl.querySelector<HTMLButtonElement>('[data-har-toggle]');
+      if (btn) btn.textContent = this.mobileCollapsed ? '+' : '−';
+    });
 
     for (const btn of this.panelEl.querySelectorAll<HTMLButtonElement>('[data-foundry-repo]')) {
       btn.addEventListener('click', () => {

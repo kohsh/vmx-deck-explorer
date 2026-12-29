@@ -6665,3 +6665,149 @@ body {
     max-height: calc(96dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
 }
+
+
+/* ── iPhone Audit Fixes: Zero Overflow, Zero Overlap, Clear 3D Sightlines ─── */
+.hud-audio-icon {
+  display: none;
+  flex-shrink: 0;
+}
+
+.har-mobile-toggle {
+  display: none;
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .hud-near-prompt {
+    display: none !important;
+  }
+
+  .hud-audio-icon {
+    display: inline-block;
+  }
+
+  .hud-btn-audio {
+    gap: 5px;
+    padding: 0 9px !important;
+    min-width: 44px;
+  }
+}
+
+@media (max-width: 768px) {
+  /* 1. Fix Sandbox Bottom-Left Chapter Guide & Ch4 Zone Dock (never squeeze or overflow!) */
+  .hud-bottom-left {
+    left: calc(10px + env(safe-area-inset-left)) !important;
+    right: calc(10px + env(safe-area-inset-right)) !important;
+    bottom: calc(60px + env(safe-area-inset-bottom)) !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+
+  .hud-chapter-guide {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 36dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .hud-guide-hint,
+  .hud-controls-hint {
+    display: none !important;
+  }
+
+  .hud-ch4-dock {
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: hidden;
+  }
+
+  .hud-zone-dock {
+    width: 100%;
+    max-width: 100%;
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .hud-zone-dock::-webkit-scrollbar {
+    display: none;
+  }
+
+  .hud-zone-pill {
+    flex-shrink: 0;
+  }
+
+  /* 2. Keep toasts safely below the top bar & sandbox bar */
+  .hud-toast {
+    top: calc(108px + env(safe-area-inset-top)) !important;
+    max-width: calc(100vw - 24px);
+    font-size: 12px;
+  }
+
+  /* 3. Clean mobile toggle pill for Ch3 Composable Modules & Ch4 Renode Harness! */
+  .har-mobile-toggle {
+    display: inline-flex;
+  }
+
+  .mod-overview-drawer.collapsed {
+    top: calc(114px + env(safe-area-inset-top)) !important;
+    bottom: auto !important;
+    left: calc(10px + env(safe-area-inset-left)) !important;
+    right: calc(10px + env(safe-area-inset-right)) !important;
+    width: auto !important;
+    max-height: none !important;
+    border-radius: 12px !important;
+  }
+
+  .mod-overview-drawer.collapsed .mod-eyebrow,
+  .mod-overview-drawer.collapsed .mod-overview-body {
+    display: none !important;
+  }
+
+  .mod-overview-drawer.collapsed .mod-overview-header {
+    padding: 8px 12px !important;
+    border-bottom: none !important;
+  }
+
+  .har-panel.mobile-collapsed {
+    top: calc(114px + env(safe-area-inset-top)) !important;
+    bottom: auto !important;
+    left: calc(10px + env(safe-area-inset-left)) !important;
+    right: calc(10px + env(safe-area-inset-right)) !important;
+    width: auto !important;
+    max-height: none !important;
+    border-radius: 12px !important;
+  }
+
+  .har-panel.mobile-collapsed .har-sub,
+  .har-panel.mobile-collapsed .har-scroll {
+    display: none !important;
+  }
+
+  .har-panel.mobile-collapsed .har-header {
+    padding: 8px 12px !important;
+    border-bottom: none !important;
+  }
+
+  /* 4. Give Aria dialogue + Knowledge Check Quiz generous readable height */
+  .story-dialogue {
+    max-height: 52dvh !important;
+  }
+
+  /* 5. Clean expanded tracker max-height so it never collides with bottom dialogue */
+  .story-tracker:not(.story-tracker-collapsed) {
+    max-height: 36dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* 6. Fix iPhone Landscape topbar <-> tracker clearance (0px overlap!) */
+@media (max-height: 480px) and (orientation: landscape) {
+  .story-tracker {
+    top: calc(56px + env(safe-area-inset-top)) !important;
+    max-width: min(360px, 46vw);
+  }
+}

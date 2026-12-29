@@ -122,7 +122,9 @@ export class StoryOverlay {
   private missionLogOpen = false;
   private modalTab: ModalTab = 'missions';
   private dialogueCollapsed = false;
-  private trackerCollapsed = typeof window !== 'undefined' && window.innerWidth <= 768;
+  private trackerCollapsed =
+    typeof window !== 'undefined' &&
+    (window.innerWidth <= 768 || window.innerHeight <= 480);
   private lastSig = '';
   private lastDistanceText = '';
   private lastDistanceAtTarget = false;
@@ -330,6 +332,9 @@ export class StoryOverlay {
       const index = Number(jumpBtn.dataset.jumpMission);
       if (!Number.isNaN(index)) {
         this.missionLogOpen = false;
+        if (typeof window !== 'undefined' && (window.innerWidth <= 768 || window.innerHeight <= 480)) {
+          this.trackerCollapsed = true;
+        }
         this.callbacks.onJumpToMission(index);
       }
       return;
@@ -569,11 +574,12 @@ export class StoryOverlay {
             <span class="story-tracker-pill-caret" aria-hidden="true">▾</span>
           </button>
           <div class="story-tracker-pill-right">
-            <span
-              class="story-distance-pill ${distInfo.atTarget ? 'at-target' : ''}"
-              data-story-distance
-              ${distInfo.visible ? '' : 'hidden'}
-            >${escapeHtml(distInfo.text)}</span>
+            <button
+              type="button"
+              class="story-mini-btn"
+              data-story-action="toggle-mission-log"
+              title="Open Mission Roadmap & Achievements (J)"
+            >Map</button>
             <button
               type="button"
               class="story-mini-btn story-mini-accent"

@@ -80,7 +80,7 @@ export const STORY_MISSIONS: StoryMission[] = [
     chapter: 1,
     worldMode: 'studio',
     waypointExhibitId: 'macbook-host',
-    waypointPosition: { x: 0, y: 2.5, z: -3.0 },
+    waypointPosition: { x: 0, y: 6.8, z: -3.5 },
     cameraPos: { x: 0.0, y: 8.6, z: 16.5 },
     cameraLookAt: { x: 0.0, y: 2.5, z: -2.8 },
     briefingBeats: [
@@ -183,7 +183,7 @@ export const STORY_MISSIONS: StoryMission[] = [
     chapter: 1,
     worldMode: 'studio',
     waypointExhibitId: 'web-mixer-island',
-    waypointPosition: { x: -13.4, y: 2.2, z: 0.4 },
+    waypointPosition: { x: -13.4, y: 5.2, z: 0.4 },
     cameraPos: { x: -9.8, y: 5.0, z: 9.2 },
     cameraLookAt: { x: -13.4, y: 2.2, z: 0.4 },
     briefingBeats: [
